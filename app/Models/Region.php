@@ -1,0 +1,47 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+
+/** Vùng nghiên cứu (ERD regions, F2.1). Bước lưới 1/12° của GLORYS12V1. */
+class Region extends Model
+{
+    public const GRID_STEP = 1 / 12;
+
+    protected $fillable = ['name', 'lat_min', 'lat_max', 'lon_min', 'lon_max'];
+
+    protected function casts(): array
+    {
+        return [
+            'lat_min' => 'float', 'lat_max' => 'float', 'lon_min' => 'float', 'lon_max' => 'float',
+        ];
+    }
+
+    public function datasetVersions(): HasMany
+    {
+        return $this->hasMany(DatasetVersion::class);
+    }
+
+    public function activeVersion(): HasOne
+    {
+        return $this->hasOne(DatasetVersion::class)->where('is_active', true);
+    }
+
+    public function cells(): HasMany
+    {
+        return $this->hasMany(Cell::class);
+    }
+
+    public function networks(): HasMany
+    {
+        return $this->hasMany(GridNetwork::class);
+    }
+
+    public static function gridCacheKey(int $id): string
+    {
+        return "grid:region:{$id}";
+    }
+}

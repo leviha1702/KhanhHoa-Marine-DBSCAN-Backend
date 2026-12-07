@@ -1,0 +1,169 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Http\Resources\DatasetVersionResource;
+use App\Jobs\ImportDatasetJob;
+use App\Models\DatasetVersion;
+use App\Models\Region;
+use App\Services\Audit\AuditLogger;
+use App\Services\Import\CsvImporter;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
+use OpenApi\Attributes as OA;
+
+/** F2.3 nhập CSV (2 bước: xem trước → xác nhận), F2.4 tiền xử lý (trong job), F2.6 phiên bản dữ liệu. */
+class DatasetVersionController extends Controller
+{
+    #[OA\Get(path: '/api/v1/regions/{id}/dataset-versions', summary: 'Các phiên bản dữ liệu của vùng', tags: ['Vùng và dữ liệu'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        responses: [new OA\Response(response: 200, description: 'OK', content: new OA\JsonContent(type: 'array', items: new OA\Items(ref: '#/components/schemas/DatasetVersion')))])]
+    public function index(Region $region): JsonResponse
+    {
+        return response()->json(DatasetVersionResource::collection($region->datasetVersions()->orderByDesc('id')->get()));
+    }
+
+    #[OA\Post(path: '/api/v1/regions/{id}/dataset-versions/preview', summary: 'Bước 1: tải CSV lên, kiểm cột, xem 20 dòng đầu và thống kê', tags: ['Vùng và dữ liệu'], security: [['bearerAuth' => []]],
+        description: 'Cột bắt buộc: time,row,col,latitude,longitude,thetao,so,uo,vo. CSV ≤ 50 MB. Tệp gốc lưu MinIO raw/{region}/{sha256}.csv.',
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        requestBody: new OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'multipart/form-data', schema: new OA\Schema(required: ['file'], properties: [
+            new OA\Property(property: 'file', type: 'string', format: 'binary'),
+        ]))),
+        responses: [new OA\Response(response: 200, description: 'Xem trước: upload_id, rows, total_rows, valid_rows, skipped_rows, errors, warnings, existing_version'),
+            new OA\Response(response: 422, description: 'Không phải CSV, quá 50 MB hoặc thiếu cột')])]
+    public function preview(Request $request, Region $region, CsvImporter $importer): JsonResponse
+    {
+        $request->validate(['file' => ['required', 'file', 'max:51200', 'mimes:csv,txt', 'mimetypes:text/csv,text/plain,application/csv,application/vnd.ms-excel']],
+            ['file.max' => 'Tệp vượt quá 50 MB.', 'file.mimes' => 'Chỉ nhận tệp CSV.', 'file.mimetypes' => 'Chỉ nhận tệp CSV.']);
+        $preview = $importer->preview($request->file('file'), $region);
+        if (isset($preview['error'])) {
+            return response()->json(['message' => $preview['error'], 'errors' => ['file' => [$preview['error']]]], 422);
+        }
+        Cache::put("upload:{$region->id}:{$preview['upload_id']}", [
+            'period_from' => $preview['period_from'], 'period_to' => $preview['period_to'], 'file_name' => $preview['file_name'],
+        ], now()->addDay());
+
+        return response()->json($preview);
+    }
+
+    #[OA\Post(path: '/api/v1/regions/{id}/dataset-versions', summary: 'Bước 2: xác nhận nhập (job hàng đợi maintenance) → 202', tags: ['Vùng và dữ liệu'], security: [['bearerAuth' => []]],
+        description: 'Cùng tệp (cùng sha256) → dùng lại phiên bản cũ, không sinh dòng trùng. on_duplicate: skip (bỏ qua ô-tháng đã có) hoặc overwrite (ghi đè).',
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(required: ['upload_id'], properties: [
+            new OA\Property(property: 'upload_id', type: 'string', description: 'Từ bước xem trước'),
+            new OA\Property(property: 'code', type: 'string', maxLength: 20),
+            new OA\Property(property: 'on_duplicate', type: 'string', enum: ['skip', 'overwrite']),
+        ])),
+        responses: [new OA\Response(response: 202, description: 'Đang nhập', content: new OA\JsonContent(ref: '#/components/schemas/DatasetVersion')),
+            new OA\Response(response: 409, description: 'Phiên bản này đang được nhập'), new OA\Response(response: 422, description: 'upload_id hết hạn')])]
+    public function store(Request $request, Region $region): JsonResponse
+    {
+        $data = $request->validate([
+            'upload_id' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/'],
+            'code' => ['nullable', 'string', 'max:20'],
+            'on_duplicate' => ['nullable', Rule::in(['skip', 'overwrite'])],
+        ]);
+        $upload = Cache::get("upload:{$region->id}:{$data['upload_id']}");
+        $path = CsvImporter::rawPath($region->id, $data['upload_id']);
+        if (! $upload || ! $upload['period_from'] || ! Storage::disk('s3')->exists($path)) {
+            return response()->json(['message' => 'Phiên tải lên đã hết hạn hoặc tệp không có dòng hợp lệ. Tải tệp lên lại.', 'errors' => ['upload_id' => ['Không hợp lệ.']]], 422);
+        }
+
+        $version = DB::transaction(function () use ($region, $path, $upload, $data) {
+            $v = DatasetVersion::where('region_id', $region->id)->where('file_path', $path)->lockForUpdate()->first();
+            if ($v && $v->status() === 'importing') {
+                return null;
+            }
+
+            return $v ?? DatasetVersion::create([
+                'region_id' => $region->id,
+                'code' => $data['code'] ?? 'GLO12-'.now()->format('ymd-Hi'),
+                'period_from' => $upload['period_from'],
+                'period_to' => $upload['period_to'],
+                'file_path' => $path,
+                'is_active' => false,
+            ]);
+        });
+        if (! $version) {
+            return response()->json(['message' => 'Tệp này đang được nhập, chờ xong rồi thử lại.'], 409);
+        }
+        if (! empty($data['code']) && $version->code !== $data['code']) {
+            $version->update(['code' => $data['code']]);
+        }
+
+        $mode = $data['on_duplicate'] ?? 'skip';
+        Cache::forever(DatasetVersion::importKey($version->id), [
+            'status' => 'importing', 'mode' => $mode, 'queued_at' => now()->toIso8601String(), 'file_name' => $upload['file_name'],
+        ]);
+        ImportDatasetJob::dispatch($version->id, $mode, $request->user()->id);
+
+        return response()->json(new DatasetVersionResource($version), 202);
+    }
+
+    #[OA\Get(path: '/api/v1/dataset-versions/{id}', summary: 'Chi tiết phiên bản, kèm báo cáo nhập (import)', tags: ['Vùng và dữ liệu'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        responses: [new OA\Response(response: 200, description: 'OK', content: new OA\JsonContent(ref: '#/components/schemas/DatasetVersion'))])]
+    public function show(DatasetVersion $datasetVersion): JsonResponse
+    {
+        return response()->json(new DatasetVersionResource($datasetVersion));
+    }
+
+    #[OA\Patch(path: '/api/v1/dataset-versions/{id}', summary: 'Kích hoạt phiên bản (phiên bản khác của vùng chuyển sang Lưu trữ), đổi mã', tags: ['Vùng và dữ liệu'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        requestBody: new OA\RequestBody(content: new OA\JsonContent(properties: [
+            new OA\Property(property: 'is_active', type: 'boolean', example: true), new OA\Property(property: 'code', type: 'string', maxLength: 20),
+        ])),
+        responses: [new OA\Response(response: 200, description: 'OK'), new OA\Response(response: 409, description: 'Phiên bản chưa nhập xong')])]
+    public function update(Request $request, DatasetVersion $datasetVersion): JsonResponse
+    {
+        $data = $request->validate(['is_active' => ['sometimes', 'accepted'], 'code' => ['sometimes', 'string', 'max:20']]);
+        if (! empty($data['is_active'])) {
+            if ($datasetVersion->status() !== 'ready') {
+                return response()->json(['message' => 'Phiên bản chưa nhập xong hoặc nhập lỗi, chưa kích hoạt được.'], 409);
+            }
+            DB::transaction(function () use ($datasetVersion) {
+                DatasetVersion::where('region_id', $datasetVersion->region_id)->lockForUpdate()->get();
+                DatasetVersion::where('region_id', $datasetVersion->region_id)->where('id', '!=', $datasetVersion->id)->update(['is_active' => false]);
+                $datasetVersion->forceFill(['is_active' => true])->save();
+            });
+            Cache::forget(Region::gridCacheKey($datasetVersion->region_id));
+            AuditLogger::log($request->user()->id, 'dataset.activate', 'dataset_version', $datasetVersion->id);
+        }
+        if (isset($data['code'])) {
+            $datasetVersion->update(['code' => $data['code']]);
+            AuditLogger::log($request->user()->id, 'dataset.update', 'dataset_version', $datasetVersion->id);
+        }
+
+        return response()->json(new DatasetVersionResource($datasetVersion->fresh()));
+    }
+
+    #[OA\Delete(path: '/api/v1/dataset-versions/{id}', summary: 'Xóa phiên bản (không xóa phiên bản đang dùng)', tags: ['Vùng và dữ liệu'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        responses: [new OA\Response(response: 200, description: 'Đã xóa, kèm số số đo đã xóa'), new OA\Response(response: 409, description: 'Đang dùng hoặc đang nhập')])]
+    public function destroy(Request $request, DatasetVersion $datasetVersion): JsonResponse
+    {
+        if ($datasetVersion->is_active) {
+            return response()->json(['message' => 'Không xóa được phiên bản đang dùng. Kích hoạt phiên bản khác trước.'], 409);
+        }
+        if ($datasetVersion->status() === 'importing') {
+            return response()->json(['message' => 'Phiên bản đang được nhập, chưa xóa được.'], 409);
+        }
+        // Kiểm tra lần chạy phụ thuộc / bản công bố (F2.6) bổ sung khi có bảng clustering_runs (Đợt 5).
+        $rows = $datasetVersion->observations()->count();
+        $path = $datasetVersion->file_path;
+        $datasetVersion->forgetDerivedCache();
+        $datasetVersion->delete();
+        Cache::forget(DatasetVersion::importKey($datasetVersion->id));
+        if (! DatasetVersion::where('file_path', $path)->exists()) {
+            Storage::disk('s3')->delete($path);
+        }
+        AuditLogger::log($request->user()->id, 'dataset.delete', 'dataset_version', $datasetVersion->id);
+
+        return response()->json(['ok' => true, 'deleted_observations' => $rows]);
+    }
+}

@@ -1,7 +1,9 @@
 <?php
 
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\DatasetVersionController;
 use App\Http\Controllers\Api\V1\HealthController;
+use App\Http\Controllers\Api\V1\RegionController;
 use App\Http\Controllers\Api\V1\UserController;
 use Illuminate\Support\Facades\Route;
 
@@ -27,6 +29,20 @@ Route::prefix('v1')->group(function () {
             Route::get('users/{user}', [UserController::class, 'show']);
             Route::patch('users/{user}', [UserController::class, 'update']);
         });
+
+        // F2.1
+        Route::get('regions', [RegionController::class, 'index'])->middleware('can:regions.read');
+        Route::get('regions/{region}', [RegionController::class, 'show'])->middleware('can:regions.read');
+        Route::post('regions', [RegionController::class, 'store'])->middleware('can:regions.write');
+        Route::patch('regions/{region}', [RegionController::class, 'update'])->middleware('can:regions.write');
+
+        // F2.3, F2.4, F2.6
+        Route::get('regions/{region}/dataset-versions', [DatasetVersionController::class, 'index'])->middleware('can:datasets.read');
+        Route::post('regions/{region}/dataset-versions/preview', [DatasetVersionController::class, 'preview'])->middleware(['can:datasets.write', 'throttle:20,1']);
+        Route::post('regions/{region}/dataset-versions', [DatasetVersionController::class, 'store'])->middleware('can:datasets.write');
+        Route::get('dataset-versions/{datasetVersion}', [DatasetVersionController::class, 'show'])->middleware('can:datasets.read');
+        Route::patch('dataset-versions/{datasetVersion}', [DatasetVersionController::class, 'update'])->middleware('can:datasets.write');
+        Route::delete('dataset-versions/{datasetVersion}', [DatasetVersionController::class, 'destroy'])->middleware('can:datasets.write');
 
     });
 });
