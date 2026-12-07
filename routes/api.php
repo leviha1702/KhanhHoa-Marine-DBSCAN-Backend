@@ -24,6 +24,7 @@ Route::prefix('v1')->group(function () {
 
     // F1.1 đăng nhập
     Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:login');
+    Route::get('auth/session', [AuthController::class, 'session']);
     if (config('khdb.dev_tokens')) {
         Route::post('auth/token', [AuthController::class, 'token'])->middleware('throttle:login');
     }

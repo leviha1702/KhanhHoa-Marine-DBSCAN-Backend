@@ -86,6 +86,17 @@ class AuthController extends Controller
         return response()->json(['ok' => true]);
     }
 
+    #[OA\Get(path: '/api/v1/auth/session', summary: 'Trạng thái phiên (công khai, luôn 200)', tags: ['Xác thực'],
+        description: 'Giao diện gọi khi khởi động để biết đã đăng nhập chưa mà không sinh lỗi 401 trên Console. Tài khoản bị khóa coi như chưa đăng nhập.',
+        responses: [new OA\Response(response: 200, description: '{authenticated: bool, user: User|null}')])]
+    public function session(Request $request): JsonResponse
+    {
+        $user = Auth::guard('sanctum')->user();
+        $active = $user && $user->is_active;
+
+        return response()->json(['authenticated' => (bool) $active, 'user' => $active ? new UserResource($user) : null]);
+    }
+
     #[OA\Get(path: '/api/v1/auth/me', summary: 'Người dùng hiện tại', tags: ['Xác thực'], security: [['bearerAuth' => []]],
         responses: [new OA\Response(response: 200, description: 'OK', content: new OA\JsonContent(ref: '#/components/schemas/User')), new OA\Response(response: 401, description: 'Chưa đăng nhập')])]
     public function me(Request $request): JsonResponse

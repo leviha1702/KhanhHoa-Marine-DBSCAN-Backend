@@ -21,6 +21,19 @@ class AuthTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['user_id' => $u->id, 'action' => 'auth.login']);
     }
 
+    public function test_session_endpoint_is_public_and_never_401(): void
+    {
+        $this->withHeaders(self::SPA)->getJson('/api/v1/auth/session')->assertOk()
+            ->assertExactJson(['authenticated' => false, 'user' => null]);
+        $u = $this->makeUser('viewer', ['email' => 'v@khdb.test']);
+        $this->withHeaders(self::SPA)->postJson('/api/v1/auth/login', ['email' => 'v@khdb.test', 'password' => 'Secret@123'])->assertOk();
+        $this->withHeaders(self::SPA)->getJson('/api/v1/auth/session')->assertOk()
+            ->assertJsonPath('authenticated', true)->assertJsonPath('user.id', $u->id)->assertJsonPath('user.role', 'viewer');
+        $u->update(['is_active' => false]);
+        $this->app['auth']->forgetGuards();
+        $this->withHeaders(self::SPA)->getJson('/api/v1/auth/session')->assertOk()->assertJsonPath('authenticated', false);
+    }
+
     public function test_wrong_password_gives_generic_message_and_locks_after_five_attempts(): void
     {
         $u = $this->makeUser('researcher', ['email' => 'r@khdb.test']);
