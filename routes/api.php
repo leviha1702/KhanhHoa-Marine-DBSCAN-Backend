@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\DatasetVersionController;
 use App\Http\Controllers\Api\V1\DataStatsController;
 use App\Http\Controllers\Api\V1\HealthController;
+use App\Http\Controllers\Api\V1\NetworkController;
 use App\Http\Controllers\Api\V1\PublicController;
 use App\Http\Controllers\Api\V1\RegionController;
 use App\Http\Controllers\Api\V1\UserController;
@@ -58,5 +59,10 @@ Route::prefix('v1')->group(function () {
         Route::get('dataset-versions/{datasetVersion}/stats', [DataStatsController::class, 'stats'])->middleware('can:datasets.stats');
         Route::get('dataset-versions/{datasetVersion}/observations', [DataStatsController::class, 'observations'])->middleware('can:datasets.stats');
 
+        // F3.1-F3.4
+        Route::get('regions/{region}/networks', [NetworkController::class, 'index'])->middleware('can:networks.read');
+        Route::post('regions/{region}/networks', [NetworkController::class, 'store'])->middleware('can:networks.write');
+        Route::get('networks/{network}', [NetworkController::class, 'show'])->middleware('can:networks.read');
+        Route::get('networks/{network}/edges', [NetworkController::class, 'edges'])->middleware('can:networks.read');
     });
 });
