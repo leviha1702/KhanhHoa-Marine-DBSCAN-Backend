@@ -2,7 +2,9 @@
 
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\DatasetVersionController;
+use App\Http\Controllers\Api\V1\DataStatsController;
 use App\Http\Controllers\Api\V1\HealthController;
+use App\Http\Controllers\Api\V1\PublicController;
 use App\Http\Controllers\Api\V1\RegionController;
 use App\Http\Controllers\Api\V1\UserController;
 use Illuminate\Support\Facades\Route;
@@ -10,6 +12,14 @@ use Illuminate\Support\Facades\Route;
 // Tiền tố /api/v1. Quyền theo config/permissions.php (ma trận mục 7). Đợt 1: F1.1-F1.5, F2.1, F2.3-F2.6, F3.1-F3.4, F6.1-F6.2.
 Route::prefix('v1')->group(function () {
     Route::get('health', HealthController::class);
+
+    // F6.1, F6.2 công khai
+    Route::prefix('public/regions')->controller(PublicController::class)->group(function () {
+        Route::get('/', 'regions');
+        Route::get('{region}/grid', 'grid');
+        Route::get('{region}/months', 'months');
+        Route::get('{region}/values', 'values');
+    });
 
     // F1.1 đăng nhập
     Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:login');
@@ -43,6 +53,10 @@ Route::prefix('v1')->group(function () {
         Route::get('dataset-versions/{datasetVersion}', [DatasetVersionController::class, 'show'])->middleware('can:datasets.read');
         Route::patch('dataset-versions/{datasetVersion}', [DatasetVersionController::class, 'update'])->middleware('can:datasets.write');
         Route::delete('dataset-versions/{datasetVersion}', [DatasetVersionController::class, 'destroy'])->middleware('can:datasets.write');
+
+        // F2.5
+        Route::get('dataset-versions/{datasetVersion}/stats', [DataStatsController::class, 'stats'])->middleware('can:datasets.stats');
+        Route::get('dataset-versions/{datasetVersion}/observations', [DataStatsController::class, 'observations'])->middleware('can:datasets.stats');
 
     });
 });
