@@ -42,25 +42,32 @@ class GridService
         });
     }
 
-    /** @return array{t: list<float|null>, s: list<float|null>, u: list<float|null>, v: list<float|null>}|null */
-    public function values(Region $region, string $month): ?array
+    /**
+     * $exact = true: giá trị gốc trong CSDL, dùng cho tính toán (trọng số cạnh). Mặc định làm tròn để gửi bản đồ;
+     * không dùng bản làm tròn để tính z-score vì vùng có độ lệch chuẩn nhỏ sẽ lệch đáng kể.
+     *
+     * @return array{t: list<float|null>, s: list<float|null>, u: list<float|null>, v: list<float|null>}|null
+     */
+    public function values(Region $region, string $month, bool $exact = false): ?array
     {
         $grid = $this->grid($region);
         if (! $grid || ! in_array($month, $grid['months'], true)) {
             return null;
         }
         $vid = $grid['dataset_version_id'];
+        $key = DatasetVersion::valuesKey($vid, $month).($exact ? ':exact' : '');
+        $r = fn (float $x, int $d) => $exact ? $x : round($x, $d);
 
-        return Cache::remember(DatasetVersion::valuesKey($vid, $month), 86400, function () use ($grid, $vid, $month) {
+        return Cache::remember($key, 86400, function () use ($grid, $vid, $month, $r) {
             $rows = DB::table('observations')->where('dataset_version_id', $vid)->where('time', $month)
                 ->get(['cell_id', 'thetao', 'so', 'uo', 'vo'])->keyBy('cell_id');
             $out = ['t' => [], 's' => [], 'u' => [], 'v' => []];
             foreach ($grid['cells'] as [$id]) {
                 $o = $rows[$id] ?? null;
-                $out['t'][] = $o ? round((float) $o->thetao, 3) : null;
-                $out['s'][] = $o ? round((float) $o->so, 3) : null;
-                $out['u'][] = $o && $o->uo !== null ? round((float) $o->uo, 4) : null;
-                $out['v'][] = $o && $o->vo !== null ? round((float) $o->vo, 4) : null;
+                $out['t'][] = $o ? $r((float) $o->thetao, 3) : null;
+                $out['s'][] = $o ? $r((float) $o->so, 3) : null;
+                $out['u'][] = $o && $o->uo !== null ? $r((float) $o->uo, 4) : null;
+                $out['v'][] = $o && $o->vo !== null ? $r((float) $o->vo, 4) : null;
             }
 
             return $out;

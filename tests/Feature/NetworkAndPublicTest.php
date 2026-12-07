@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\GridEdge;
 use App\Models\GridNetwork;
+use App\Models\Region;
+use App\Services\Grid\GridService;
 use App\Services\Grid\NetworkBuilder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -88,6 +90,23 @@ class NetworkAndPublicTest extends TestCase
         $this->getJson("/api/v1/networks/{$id}/edges?month=2099-01")->assertStatus(404);
         $this->getJson("/api/v1/networks/{$id}/edges?gamma=99")->assertStatus(422);
         $this->postJson("/api/v1/regions/{$this->regionId}/networks", ['connectivity' => 6, 'h' => 1])->assertStatus(403);
+    }
+
+    /** Hồi quy KT-TH-02: trọng số phải tính từ giá trị gốc, không từ mảng đã làm tròn 3 chữ số cho bản đồ. */
+    public function test_weights_use_unrounded_values(): void
+    {
+        DB::table('observations')->where(['cell_id' => $this->cellAt(0, 0), 'time' => '2023-06'])->update(['thetao' => 28.1236]);
+        Cache::flush();
+        $grids = app(GridService::class);
+        $region = Region::findOrFail($this->regionId);
+        $exact = $grids->values($region, '2023-06', exact: true);
+        $this->assertContains(28.1236, $exact['t']);
+        $this->assertContains(28.124, $grids->values($region, '2023-06')['t'], 'bản đồ vẫn nhận giá trị làm tròn');
+
+        $id = $this->postJson("/api/v1/regions/{$this->regionId}/networks", ['connectivity' => 4, 'h' => 1])->json('id');
+        $e = $this->getJson("/api/v1/networks/{$id}/edges?month=2023-06&alpha=1&beta=1&gamma=0.5")->assertOk();
+        $expected = NetworkBuilder::weights($e->json('edges'), $exact, $grids->grid($region)['cells'], 1, 1, 0.5);
+        $this->assertEquals($expected, $e->json('weights'));
     }
 
     public function test_network_requires_data(): void

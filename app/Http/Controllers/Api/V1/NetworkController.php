@@ -93,7 +93,7 @@ class NetworkController extends Controller
             'isolated_count' => $network->buildReport()['isolated_count'] ?? null,
         ];
         if (! empty($q['month'])) {
-            $values = $grids->values($network->region, $q['month']);
+            $values = $grids->values($network->region, $q['month'], exact: true);
             if (! $values) {
                 return response()->json(['message' => 'Chưa có dữ liệu cho tháng này.'], 404);
             }

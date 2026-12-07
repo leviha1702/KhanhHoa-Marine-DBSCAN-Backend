@@ -72,6 +72,7 @@ class DatasetVersion extends Model
     {
         foreach ($this->months() as $m) {
             Cache::forget(self::valuesKey($this->id, $m));
+            Cache::forget(self::valuesKey($this->id, $m).':exact');
         }
         Cache::forget(self::rowCountKey($this->id));
         Cache::forget("dataset:version:{$this->id}:months");
