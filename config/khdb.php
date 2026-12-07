@@ -1,0 +1,13 @@
+<?php
+
+return [
+    // Cấp token Bearer qua POST /api/v1/auth/token cho Swagger/công cụ. Chỉ bật ở dev; prod để false.
+    'dev_tokens' => (bool) env('KHDB_DEV_TOKENS', false) && env('APP_ENV') !== 'production',
+
+    // Mật khẩu tài khoản thử (DevAccountSeeder, chỉ chạy khi APP_ENV=local|testing).
+    'seed' => [
+        'admin' => env('SEED_ADMIN_PASSWORD'),
+        'researcher' => env('SEED_RESEARCHER_PASSWORD'),
+        'viewer' => env('SEED_VIEWER_PASSWORD'),
+    ],
+];

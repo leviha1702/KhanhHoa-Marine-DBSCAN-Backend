@@ -1,0 +1,17 @@
+<?php
+
+/*
+| Ma trận quyền theo mục 7 tài liệu nghiệp vụ (khóa resource.action → vai trò được phép).
+| AppServiceProvider đăng ký mỗi khóa thành một Gate; route dùng middleware can:<khóa>.
+| viewer (Người xem có tài khoản) không có quyền nội bộ nào: chỉ xem trang công khai và đổi mật khẩu.
+*/
+return [
+    'users.manage' => ['admin'],          // F1.4, F1.5
+    'regions.read' => ['researcher', 'admin'],
+    'regions.write' => ['admin'],         // F2.1
+    'datasets.read' => ['researcher', 'admin'],
+    'datasets.write' => ['admin'],        // F2.3, F2.4, F2.6
+    'datasets.stats' => ['researcher', 'admin'], // F2.5
+    'networks.read' => ['researcher', 'admin'],  // F3.4
+    'networks.write' => ['admin'],        // F3.1-F3.3
+];

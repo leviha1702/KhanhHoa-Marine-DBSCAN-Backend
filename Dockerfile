@@ -1,0 +1,18 @@
+# Stage base: PHP 8.4 FPM + extension cần cho Laravel, MySQL, Redis.
+FROM php:8.4-fpm-alpine AS base
+COPY --from=mlocati/php-extension-installer:latest /usr/bin/install-php-extensions /usr/local/bin/
+RUN install-php-extensions pdo_mysql redis zip bcmath intl pcntl opcache
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+COPY docker/php.ini /usr/local/etc/php/conf.d/zz-khdb.ini
+WORKDIR /var/www/html
+
+# Stage dev: mã nguồn gắn vào bằng volume (docker-compose của repo INfra).
+FROM base AS dev
+ENV COMPOSER_ALLOW_SUPERUSER=1
+
+# Stage prod: đóng gói mã nguồn, chỉ phụ thuộc production.
+FROM base AS prod
+COPY . .
+RUN composer install --no-dev --optimize-autoloader --no-interaction \
+    && chown -R www-data:www-data storage bootstrap/cache
+USER www-data
