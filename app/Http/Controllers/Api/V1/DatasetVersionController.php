@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\DatasetVersionResource;
 use App\Jobs\ImportDatasetJob;
+use App\Models\ClusteringRun;
 use App\Models\DatasetVersion;
 use App\Models\Region;
 use App\Services\Audit\AuditLogger;
@@ -142,9 +143,11 @@ class DatasetVersionController extends Controller
         return response()->json(new DatasetVersionResource($datasetVersion->fresh()));
     }
 
-    #[OA\Delete(path: '/api/v1/dataset-versions/{id}', summary: 'Xóa phiên bản (không xóa phiên bản đang dùng)', tags: ['Vùng và dữ liệu'], security: [['bearerAuth' => []]],
-        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
-        responses: [new OA\Response(response: 200, description: 'Đã xóa, kèm số số đo đã xóa'), new OA\Response(response: 409, description: 'Đang dùng hoặc đang nhập')])]
+    #[OA\Delete(path: '/api/v1/dataset-versions/{id}', summary: 'Xóa phiên bản (không xóa phiên bản đang dùng; có lần chạy phụ thuộc thì cần confirm=1)', tags: ['Vùng và dữ liệu'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
+            new OA\Parameter(name: 'confirm', in: 'query', schema: new OA\Schema(type: 'integer', enum: [0, 1]), description: 'Xác nhận xóa cả lần chạy phụ thuộc (F2.6)')],
+        responses: [new OA\Response(response: 200, description: 'Đã xóa, kèm số số đo và số lần chạy đã xóa'),
+            new OA\Response(response: 409, description: 'Đang dùng, đang nhập, có bản công bố, hoặc có lần chạy phụ thuộc chưa xác nhận ({dependent_runs, runs})')])]
     public function destroy(Request $request, DatasetVersion $datasetVersion): JsonResponse
     {
         if ($datasetVersion->is_active) {
@@ -153,7 +156,25 @@ class DatasetVersionController extends Controller
         if ($datasetVersion->status() === 'importing') {
             return response()->json(['message' => 'Phiên bản đang được nhập, chưa xóa được.'], 409);
         }
-        // Kiểm tra lần chạy phụ thuộc / bản công bố (F2.6) bổ sung khi có bảng clustering_runs (Đợt 5).
+        // F2.6: lần chạy phụ thuộc phải được liệt kê và xác nhận (?confirm=1); có bản công bố thì không xóa được.
+        $runs = ClusteringRun::where('dataset_version_id', $datasetVersion->id);
+        if ((clone $runs)->where('is_published', true)->exists()) {
+            return response()->json(['message' => 'Phiên bản có kết quả đã công bố. Hủy công bố trước khi xóa.'], 409);
+        }
+        if ((clone $runs)->whereIn('status', ['queued', 'running'])->exists()) {
+            return response()->json(['message' => 'Có lần chạy đang dùng phiên bản này. Chờ chạy xong rồi xóa.'], 409);
+        }
+        $runIds = (clone $runs)->orderBy('id')->pluck('id');
+        if ($runIds->isNotEmpty() && ! $request->boolean('confirm')) {
+            return response()->json([
+                'message' => "Phiên bản có {$runIds->count()} lần chạy phụ thuộc. Xác nhận để xóa cả các lần chạy này.",
+                'dependent_runs' => $runIds->count(), 'runs' => $runIds->take(50)->values(),
+            ], 409);
+        }
+        ClusteringRun::whereIn('id', $runIds)->delete();
+        foreach ($runIds as $id) {
+            Cache::forget(ClusteringRun::metaKey($id));
+        }
         $rows = $datasetVersion->observations()->count();
         $path = $datasetVersion->file_path;
         $datasetVersion->forgetDerivedCache();
@@ -164,6 +185,6 @@ class DatasetVersionController extends Controller
         }
         AuditLogger::log($request->user()->id, 'dataset.delete', 'dataset_version', $datasetVersion->id);
 
-        return response()->json(['ok' => true, 'deleted_observations' => $rows]);
+        return response()->json(['ok' => true, 'deleted_observations' => $rows, 'deleted_runs' => $runIds->count()]);
     }
 }

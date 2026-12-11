@@ -172,6 +172,27 @@ class RunTest extends TestCase
         $this->getJson("/api/v1/runs/{$id}")->assertStatus(403);
     }
 
+    /** F2.6: xóa phiên bản có lần chạy phụ thuộc thì liệt kê và đòi xác nhận; có bản công bố thì không cho xóa. */
+    public function test_deleting_version_with_runs_requires_confirmation(): void
+    {
+        $region = DB::table('regions')->value('id');
+        $upload = $this->post("/api/v1/regions/{$region}/dataset-versions/preview",
+            ['file' => UploadedFile::fake()->createWithContent('kh2.csv', $this->smallCsv(['2023-08,0,0,10.5000,108.8333,29.00,33.00,0.1,-0.1']))], ['Accept' => 'application/json'])->json('upload_id');
+        $archived = $this->postJson("/api/v1/regions/{$region}/dataset-versions", ['upload_id' => $upload])->assertStatus(202)->json('id');
+        $this->actingAsRole('researcher');
+        $runId = $this->postJson('/api/v1/runs', $this->params(['dataset_version_id' => $archived]))->assertStatus(202)->json('id');
+        $this->actingAsRole('admin');
+
+        $this->deleteJson("/api/v1/dataset-versions/{$archived}")->assertStatus(409)->assertJsonPath('dependent_runs', 1)->assertJsonPath('runs.0', $runId);
+        ClusteringRun::whereKey($runId)->update(['is_published' => true]);
+        $this->deleteJson("/api/v1/dataset-versions/{$archived}?confirm=1")->assertStatus(409)->assertJsonMissingPath('dependent_runs');
+        ClusteringRun::whereKey($runId)->update(['is_published' => false]);
+
+        $this->deleteJson("/api/v1/dataset-versions/{$archived}?confirm=1")->assertOk()->assertJsonPath('deleted_runs', 1);
+        $this->assertNull(ClusteringRun::find($runId));
+        $this->assertSame(0, DB::table('cluster_labels')->where('run_id', $runId)->count());
+    }
+
     public function test_failed_job_marks_run_failed_and_keeps_message_out_of_api(): void
     {
         $this->actingAsRole('researcher');
