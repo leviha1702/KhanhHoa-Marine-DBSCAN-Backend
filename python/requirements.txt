@@ -1,0 +1,4 @@
+# Python phụ trợ (F2.2, F5.1, fixture test 10.4). Cài: pip install -r python/requirements.txt
+numpy>=2.3
+pandas>=2.3
+scikit-learn==1.7.2
