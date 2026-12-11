@@ -54,4 +54,16 @@ class ClusteringRun extends Model
     {
         return in_array($this->method, self::NETWORK_METHODS, true);
     }
+
+    /** Thông tin không có cột (G1, G5): algo_version, peak_memory_bytes, labels_ms, metrics_ms, error. Redis, không TTL. */
+    public static function metaKey(int $id): string
+    {
+        return "run:{$id}:meta";
+    }
+
+    /** @return array<string, mixed> */
+    public function meta(): array
+    {
+        return \Illuminate\Support\Facades\Cache::get(self::metaKey($this->id), []);
+    }
 }

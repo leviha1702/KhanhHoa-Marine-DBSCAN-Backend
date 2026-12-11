@@ -14,4 +14,6 @@ return [
     'datasets.stats' => ['researcher', 'admin'], // F2.5
     'networks.read' => ['researcher', 'admin'],  // F3.4
     'networks.write' => ['admin'],        // F3.1-F3.3
+    'runs.read' => ['researcher', 'admin'],  // F4.7 xem lịch sử (admin xem để công bố F4.8)
+    'runs.write' => ['researcher'],       // F4.1, F4.3-F4.5 chạy, F4.7 xóa
 ];
