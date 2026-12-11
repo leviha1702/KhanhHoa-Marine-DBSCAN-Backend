@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\BatchController;
 use App\Http\Controllers\Api\V1\DatasetVersionController;
 use App\Http\Controllers\Api\V1\DataStatsController;
 use App\Http\Controllers\Api\V1\HealthController;
@@ -74,6 +75,14 @@ Route::prefix('v1')->group(function () {
         Route::get('runs/{run}', [RunController::class, 'show'])->middleware('can:runs.read');
         Route::get('runs/{run}/labels', [RunController::class, 'labels'])->middleware('can:runs.read');
         Route::delete('runs/{run}', [RunController::class, 'destroy'])->middleware('can:runs.write');
+
+        // F4.6 (Đ6)
+        Route::middleware('can:runs.write')->group(function () {
+            Route::get('batches', [BatchController::class, 'index']);
+            Route::post('batches', [BatchController::class, 'store'])->middleware('throttle:10,1');
+            Route::get('batches/{batch}', [BatchController::class, 'show']);
+            Route::post('batches/{batch}/cancel', [BatchController::class, 'cancel']);
+        });
 
         // F1.10 (Đ6)
         Route::middleware('can:notifications.read')->group(function () {

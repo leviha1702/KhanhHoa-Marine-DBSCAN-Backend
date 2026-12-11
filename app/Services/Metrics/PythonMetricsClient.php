@@ -15,7 +15,7 @@ class PythonMetricsClient
 
     /**
      * @param  list<array{0: int, 1: int}>  $cells  [row, col] từng ô, cùng thứ tự với features/labels
-     * @param  list<array{run_id: int, features: list<array{0: float, 1: float}>, labels: list<int>}>  $runs
+     * @param  list<array{run_id: int, features: list<array{0: float, 1: float}>, labels: list<int>, cells?: list<array{0: int, 1: int}>}>  $runs  cells riêng từng lần chạy (lô nhiều tháng)
      * @return array<int, array{n_clusters: int, noise_ratio: float, silhouette: ?float, davies_bouldin: ?float, spatial_fragments: float}>
      */
     public function evaluate(array $cells, array $runs): array

@@ -1,0 +1,185 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Jobs\FinalizeBatchJob;
+use App\Jobs\RunDbscanJob;
+use App\Models\ClusteringRun;
+use App\Models\DatasetVersion;
+use App\Models\GridNetwork;
+use App\Models\RunBatch;
+use App\Services\Audit\AuditLogger;
+use App\Services\Dbscan\RunParams;
+use App\Support\Paginated;
+use Illuminate\Bus\Batch;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Validation\Rule;
+use OpenApi\Attributes as OA;
+
+/**
+ * F4.6 chạy hàng loạt: một cấu hình cho dải tháng × thuật toán, job trên hàng đợi riêng batch (worker-batch),
+ * mỗi người một lô đang chạy, dùng lại lần chạy trùng (10.2 #2, #4), tiến độ đọc bộ đếm Redis (10.2 #5).
+ */
+class BatchController extends Controller
+{
+    #[OA\Get(path: '/api/v1/batches', summary: 'Các lô của tôi', tags: ['Phân cụm'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'page', in: 'query', schema: new OA\Schema(type: 'integer'))],
+        responses: [new OA\Response(response: 200, description: '{data, total, page, per_page}')])]
+    public function index(Request $request): JsonResponse
+    {
+        $q = RunBatch::where('user_id', $request->user()->id)->orderByDesc('id');
+
+        return Paginated::json($q, $request, fn (RunBatch $b) => $this->present($b));
+    }
+
+    #[OA\Post(path: '/api/v1/batches', summary: 'Tạo lô (F4.6) → 202', tags: ['Phân cụm'], security: [['bearerAuth' => []]],
+        requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(required: ['dataset_version_id', 'methods', 'month_from', 'month_to', 'eps', 'min_pts'], properties: [
+            new OA\Property(property: 'dataset_version_id', type: 'integer'),
+            new OA\Property(property: 'methods', type: 'array', items: new OA\Items(type: 'string', enum: ClusteringRun::METHODS)),
+            new OA\Property(property: 'month_from', type: 'string', example: '2020-01'), new OA\Property(property: 'month_to', type: 'string', example: '2024-12'),
+            new OA\Property(property: 'eps', type: 'number'), new OA\Property(property: 'min_pts', type: 'integer'),
+            new OA\Property(property: 'w_t', type: 'number'), new OA\Property(property: 'w_s', type: 'number'), new OA\Property(property: 'w_x', type: 'number'),
+            new OA\Property(property: 'network_id', type: 'integer', description: 'Cho network, network_adaptive; bỏ trống = mạng lưới mới nhất sẵn sàng của vùng'),
+        ])),
+        responses: [new OA\Response(response: 202, description: 'Đã tạo lô'), new OA\Response(response: 409, description: 'Đang có lô chạy'), new OA\Response(response: 422, description: 'Tham số sai')])]
+    public function store(Request $request): JsonResponse
+    {
+        $d = $request->validate([
+            'dataset_version_id' => ['required', 'integer', 'exists:dataset_versions,id'],
+            'methods' => ['required', 'array', 'min:1', 'max:4'], 'methods.*' => ['distinct', Rule::in(ClusteringRun::METHODS)],
+            'month_from' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'], 'month_to' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+            'eps' => ['required', 'numeric', 'gt:0', 'max:100'], 'min_pts' => ['required', 'integer', 'between:2,1000'],
+            'w_t' => ['nullable', 'numeric', 'between:0,100'], 'w_s' => ['nullable', 'numeric', 'between:0,100'], 'w_x' => ['nullable', 'numeric', 'between:0,100'],
+            'network_id' => ['nullable', 'integer'],
+        ], ['methods.required' => 'Chọn ít nhất một thuật toán.', 'methods.min' => 'Chọn ít nhất một thuật toán.', 'eps.gt' => 'ε phải lớn hơn 0.', 'min_pts.between' => 'MinPts là số nguyên từ 2.']);
+        $user = $request->user();
+        if (RunBatch::where('user_id', $user->id)->whereIn('status', ['queued', 'running'])->exists()) {
+            return response()->json(['message' => 'Bạn đang có một lô chạy. Chờ lô xong hoặc hủy lô trước khi tạo lô mới.'], 409);
+        }
+        $version = DatasetVersion::findOrFail($d['dataset_version_id']);
+        if ($version->status() !== 'ready') {
+            return $this->invalid('dataset_version_id', 'Phiên bản dữ liệu chưa nhập xong hoặc bị lỗi.');
+        }
+        if ($d['month_from'] > $d['month_to']) {
+            return $this->invalid('month_to', 'Tháng kết thúc phải sau tháng bắt đầu.');
+        }
+        $months = array_values(array_filter($version->months(), fn ($m) => $m >= $d['month_from'] && $m <= $d['month_to']));
+        if (! $months) {
+            return $this->invalid('month_from', 'Khoảng tháng không có dữ liệu trong phiên bản đã chọn.');
+        }
+        $wT = (float) ($d['w_t'] ?? 1);
+        $wS = (float) ($d['w_s'] ?? 1);
+        if ($wT + $wS <= 0) {
+            return $this->invalid('w_t', 'Trọng số nhiệt độ và độ mặn không được cùng bằng 0.');
+        }
+        $networkId = null;
+        if (array_intersect($d['methods'], ClusteringRun::NETWORK_METHODS)) {
+            $network = isset($d['network_id'])
+                ? GridNetwork::find($d['network_id'])
+                : GridNetwork::where('region_id', $version->region_id)->orderByDesc('id')->get()->first(fn ($n) => $n->status() === 'ready');
+            if (! $network || $network->region_id !== $version->region_id || $network->status() !== 'ready') {
+                return $this->invalid('network_id', 'Vùng chưa có mạng lưới sẵn sàng. Dựng mạng lưới (F3) trước khi chạy DBSCAN cải tiến.');
+            }
+            $networkId = $network->id;
+        }
+
+        $batch = RunBatch::create(['user_id' => $user->id, 'total_runs' => count($months) * count($d['methods']), 'status' => 'running']);
+        $reused = [];
+        $jobs = [];
+        foreach ($months as $month) {
+            foreach ($d['methods'] as $method) {
+                $params = RunParams::make($version->id, $method, $month, (float) $d['eps'], (int) $d['min_pts'], $wT, $wS, (float) ($d['w_x'] ?? 0), $networkId);
+                if ($run = RunParams::reusable($params)) {
+                    $reused[] = $run->id;
+
+                    continue;
+                }
+                $run = ClusteringRun::create([...$params, 'user_id' => $user->id, 'batch_id' => $batch->id, 'status' => 'queued']);
+                $jobs[] = new RunDbscanJob($run->id, deferMetrics: true);
+            }
+        }
+        $meta = [
+            'dataset_version_id' => $version->id, 'region_id' => $version->region_id, 'methods' => array_values($d['methods']),
+            'month_from' => $months[0], 'month_to' => end($months), 'network_id' => $networkId,
+            'params' => ['eps' => (float) $d['eps'], 'min_pts' => (int) $d['min_pts'], 'w_t' => $wT, 'w_s' => $wS, 'w_x' => (float) ($d['w_x'] ?? 0)],
+            'reused_run_ids' => $reused,
+        ];
+        Cache::forever(RunBatch::metaKey($batch->id), $meta);
+        Cache::forever(RunBatch::counterKey($batch->id, 'done'), 0);
+        Cache::forever(RunBatch::counterKey($batch->id, 'failed'), 0);
+        AuditLogger::log($user->id, 'batch.create', 'run_batch', $batch->id);
+
+        $id = $batch->id;
+        if ($jobs) {
+            $bus = Bus::batch($jobs)->name("khdb-run-batch-{$id}")->onQueue('batch')->allowFailures()
+                ->finally(function (Batch $b) use ($id) {
+                    FinalizeBatchJob::dispatch($id);
+                })->dispatch();
+            if ($fresh = Cache::get(RunBatch::metaKey($id))) {
+                Cache::forever(RunBatch::metaKey($id), [...$fresh, 'bus_batch_id' => $bus->id]);
+            }
+        } else {
+            FinalizeBatchJob::dispatch($id);
+        }
+
+        return response()->json($this->present($batch->fresh()), 202);
+    }
+
+    #[OA\Get(path: '/api/v1/batches/{id}', summary: 'Tiến độ lô', tags: ['Phân cụm'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        responses: [new OA\Response(response: 200, description: 'OK'), new OA\Response(response: 403, description: 'Không phải lô của bạn')])]
+    public function show(Request $request, RunBatch $batch): JsonResponse
+    {
+        if ($batch->user_id !== $request->user()->id) {
+            return response()->json(['message' => 'Bạn chỉ xem được lô của chính mình.'], 403);
+        }
+
+        return response()->json($this->present($batch));
+    }
+
+    #[OA\Post(path: '/api/v1/batches/{id}/cancel', summary: 'Hủy lô: lần chạy đã xong được giữ, lần chạy còn trong hàng đợi bị bỏ', tags: ['Phân cụm'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        responses: [new OA\Response(response: 200, description: 'Đã hủy'), new OA\Response(response: 409, description: 'Lô đã kết thúc')])]
+    public function cancel(Request $request, RunBatch $batch): JsonResponse
+    {
+        if ($batch->user_id !== $request->user()->id) {
+            return response()->json(['message' => 'Bạn chỉ hủy được lô của chính mình.'], 403);
+        }
+        if (! $batch->isActive()) {
+            return response()->json(['message' => 'Lô đã kết thúc, không hủy được.'], 409);
+        }
+        if ($busId = $batch->meta()['bus_batch_id'] ?? null) {
+            Bus::findBatch($busId)?->cancel();
+        }
+        $batch->runs()->where('status', 'queued')->delete();
+        $batch->update(['status' => 'cancelled']);
+        AuditLogger::log($request->user()->id, 'batch.cancel', 'run_batch', $batch->id);
+
+        return response()->json($this->present($batch->fresh()));
+    }
+
+    /** @return array<string, mixed> */
+    private function present(RunBatch $b): array
+    {
+        $meta = $b->meta();
+        $p = $b->progress();
+
+        return [
+            'id' => $b->id, 'user_id' => $b->user_id, 'total_runs' => $b->total_runs,
+            'done_runs' => $p['done'], 'failed_runs' => $p['failed'], 'reused_runs' => $p['reused'], 'status' => $b->status,
+            'methods' => $meta['methods'] ?? [], 'month_from' => $meta['month_from'] ?? null, 'month_to' => $meta['month_to'] ?? null,
+            'region_id' => $meta['region_id'] ?? null, 'dataset_version_id' => $meta['dataset_version_id'] ?? null,
+            'network_id' => $meta['network_id'] ?? null, 'params' => $meta['params'] ?? null,
+            'created_at' => $b->created_at?->toIso8601String(),
+        ];
+    }
+
+    private function invalid(string $field, string $message): JsonResponse
+    {
+        return response()->json(['message' => $message, 'errors' => [$field => [$message]]], 422);
+    }
+}

@@ -1,7 +1,8 @@
 """F5.1 - chỉ số đánh giá phân cụm (Python chỉ làm việc phụ trợ, theo nguyên tắc dự án).
 
 Đầu vào (tệp JSON, đường dẫn ở tham số 1):
-  {"cells": [[row, col], ...], "runs": [{"run_id": 1, "features": [[zT, zS], ...], "labels": [0, -1, ...]}]}
+  {"cells": [[row, col], ...], "runs": [{"run_id": 1, "features": [[zT, zS], ...], "labels": [0, -1, ...], "cells"?: [[row, col], ...]}]}
+  "cells" trong từng run (tùy chọn) thay cho "cells" chung: lô nhiều tháng gom vào một lần gọi (10.2 #7).
 Đầu ra (stdout, JSON): [{"run_id", "n_clusters", "noise_ratio", "silhouette", "davies_bouldin", "spatial_fragments"}]
 
 - Silhouette, Davies-Bouldin (scikit-learn) tính trên các ô không phải nhiễu; dưới 2 cụm thì null (F5.1).
@@ -64,7 +65,7 @@ def evaluate(cells, run):
 def main(path):
     with open(path) as f:
         data = json.load(f)
-    json.dump([evaluate(data["cells"], r) for r in data["runs"]], sys.stdout)
+    json.dump([evaluate(r.get("cells", data.get("cells", [])), r) for r in data["runs"]], sys.stdout)
 
 
 if __name__ == "__main__":

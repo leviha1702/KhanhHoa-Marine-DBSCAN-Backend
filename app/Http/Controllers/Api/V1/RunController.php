@@ -9,7 +9,7 @@ use App\Models\DatasetVersion;
 use App\Models\GridNetwork;
 use App\Models\Region;
 use App\Services\Audit\AuditLogger;
-use App\Services\Dbscan\DbscanService;
+use App\Services\Dbscan\RunParams;
 use App\Services\Grid\GridService;
 use App\Support\Paginated;
 use Illuminate\Http\JsonResponse;
@@ -79,12 +79,8 @@ class RunController extends Controller
             'w_t.between' => 'Trọng số không âm.', 'w_s.between' => 'Trọng số không âm.', 'w_x.between' => 'Trọng số không âm.',
         ]);
         $version = DatasetVersion::findOrFail($d['dataset_version_id']);
-        $params = [
-            'dataset_version_id' => $version->id, 'method' => $d['method'], 'month' => $d['month'],
-            'eps' => (float) $d['eps'], 'min_pts' => (int) $d['min_pts'],
-            'w_t' => (float) ($d['w_t'] ?? 1), 'w_s' => (float) ($d['w_s'] ?? 1),
-            'w_x' => $d['method'] === 'baseline' ? 0.0 : (float) ($d['w_x'] ?? 0), 'network_id' => null,
-        ];
+        $params = RunParams::make($version->id, $d['method'], $d['month'], (float) $d['eps'], (int) $d['min_pts'],
+            (float) ($d['w_t'] ?? 1), (float) ($d['w_s'] ?? 1), (float) ($d['w_x'] ?? 0), null);
         if ($params['w_t'] + $params['w_s'] <= 0) {
             return $this->invalid('w_t', 'Trọng số nhiệt độ và độ mặn không được cùng bằng 0.');
         }
@@ -102,8 +98,7 @@ class RunController extends Controller
             $params['network_id'] = $network->id;
         }
 
-        $reused = ClusteringRun::where($params)->where('status', 'done')->orderByDesc('id')->get()
-            ->first(fn (ClusteringRun $r) => ($r->meta()['algo_version'] ?? null) === DbscanService::ALGO_VERSION);
+        $reused = RunParams::reusable($params);
         if ($reused) {
             return response()->json([...$this->present($reused), 'reused' => true]);
         }
