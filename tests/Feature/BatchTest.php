@@ -59,6 +59,21 @@ class BatchTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['action' => 'batch.create', 'target_id' => $b['id']]);
     }
 
+    /** Lô dùng một cấu hình cho nhiều thuật toán: w_x chỉ cho DBSCAN có không gian, F4.5 dùng w_x_network (mặc định 0). */
+    public function test_spatial_weight_applies_to_spatial_only_network_uses_its_own(): void
+    {
+        $this->actingAsRole('researcher');
+
+        $b = $this->postJson('/api/v1/batches', $this->body(['methods' => ['spatial', 'network'], 'month_from' => '2023-07', 'w_x' => 0.5]))->assertStatus(202)->json();
+        $runs = ClusteringRun::where('batch_id', $b['id'])->get()->keyBy('method');
+        $this->assertSame(0.5, $runs['spatial']->w_x);
+        $this->assertSame(0.0, $runs['network']->w_x);
+
+        $b2 = $this->postJson('/api/v1/batches', $this->body(['methods' => ['network'], 'month_from' => '2023-07', 'w_x' => 0.5, 'w_x_network' => 0.2]))->assertStatus(202)->json();
+        $this->assertSame(0.2, ClusteringRun::where('batch_id', $b2['id'])->value('w_x'));
+        $this->getJson("/api/v1/batches/{$b2['id']}")->assertJsonPath('params.w_x_network', 0.2);
+    }
+
     public function test_existing_runs_with_same_parameters_are_reused(): void
     {
         $this->actingAsRole('researcher');

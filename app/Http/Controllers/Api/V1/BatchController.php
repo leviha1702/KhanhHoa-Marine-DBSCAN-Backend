@@ -42,7 +42,9 @@ class BatchController extends Controller
             new OA\Property(property: 'methods', type: 'array', items: new OA\Items(type: 'string', enum: ClusteringRun::METHODS)),
             new OA\Property(property: 'month_from', type: 'string', example: '2020-01'), new OA\Property(property: 'month_to', type: 'string', example: '2024-12'),
             new OA\Property(property: 'eps', type: 'number'), new OA\Property(property: 'min_pts', type: 'integer'),
-            new OA\Property(property: 'w_t', type: 'number'), new OA\Property(property: 'w_s', type: 'number'), new OA\Property(property: 'w_x', type: 'number'),
+            new OA\Property(property: 'w_t', type: 'number'), new OA\Property(property: 'w_s', type: 'number'),
+            new OA\Property(property: 'w_x', type: 'number', description: 'Trọng số tọa độ cho DBSCAN có không gian (F4.4)'),
+            new OA\Property(property: 'w_x_network', type: 'number', default: 0, description: 'Trọng số khoảng cách cho DBSCAN cải tiến (F4.5)'),
             new OA\Property(property: 'network_id', type: 'integer', description: 'Cho network, network_adaptive; bỏ trống = mạng lưới mới nhất sẵn sàng của vùng'),
         ])),
         responses: [new OA\Response(response: 202, description: 'Đã tạo lô'), new OA\Response(response: 409, description: 'Đang có lô chạy'), new OA\Response(response: 422, description: 'Tham số sai')])]
@@ -54,7 +56,7 @@ class BatchController extends Controller
             'month_from' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'], 'month_to' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
             'eps' => ['required', 'numeric', 'gt:0', 'max:100'], 'min_pts' => ['required', 'integer', 'between:2,1000'],
             'w_t' => ['nullable', 'numeric', 'between:0,100'], 'w_s' => ['nullable', 'numeric', 'between:0,100'], 'w_x' => ['nullable', 'numeric', 'between:0,100'],
-            'network_id' => ['nullable', 'integer'],
+            'w_x_network' => ['nullable', 'numeric', 'between:0,100'], 'network_id' => ['nullable', 'integer'],
         ], ['methods.required' => 'Chọn ít nhất một thuật toán.', 'methods.min' => 'Chọn ít nhất một thuật toán.', 'eps.gt' => 'ε phải lớn hơn 0.', 'min_pts.between' => 'MinPts là số nguyên từ 2.']);
         $user = $request->user();
         if (RunBatch::where('user_id', $user->id)->whereIn('status', ['queued', 'running'])->exists()) {
@@ -73,6 +75,10 @@ class BatchController extends Controller
         }
         $wT = (float) ($d['w_t'] ?? 1);
         $wS = (float) ($d['w_s'] ?? 1);
+        // Một cấu hình cho nhiều thuật toán: w_x là trọng số tọa độ của F4.4; F4.5 có thành phần khoảng cách riêng w_x_network
+        // (mặc định 0) vì cùng một giá trị làm hai ô kề nhau đã cách nhau w_x, dễ biến mọi ô thành nhiễu.
+        $wXSpatial = (float) ($d['w_x'] ?? 0);
+        $wXNetwork = (float) ($d['w_x_network'] ?? 0);
         if ($wT + $wS <= 0) {
             return $this->invalid('w_t', 'Trọng số nhiệt độ và độ mặn không được cùng bằng 0.');
         }
@@ -92,7 +98,8 @@ class BatchController extends Controller
         $jobs = [];
         foreach ($months as $month) {
             foreach ($d['methods'] as $method) {
-                $params = RunParams::make($version->id, $method, $month, (float) $d['eps'], (int) $d['min_pts'], $wT, $wS, (float) ($d['w_x'] ?? 0), $networkId);
+                $wX = in_array($method, ClusteringRun::NETWORK_METHODS, true) ? $wXNetwork : $wXSpatial;
+                $params = RunParams::make($version->id, $method, $month, (float) $d['eps'], (int) $d['min_pts'], $wT, $wS, $wX, $networkId);
                 if ($run = RunParams::reusable($params)) {
                     $reused[] = $run->id;
 
@@ -105,7 +112,7 @@ class BatchController extends Controller
         $meta = [
             'dataset_version_id' => $version->id, 'region_id' => $version->region_id, 'methods' => array_values($d['methods']),
             'month_from' => $months[0], 'month_to' => end($months), 'network_id' => $networkId,
-            'params' => ['eps' => (float) $d['eps'], 'min_pts' => (int) $d['min_pts'], 'w_t' => $wT, 'w_s' => $wS, 'w_x' => (float) ($d['w_x'] ?? 0)],
+            'params' => ['eps' => (float) $d['eps'], 'min_pts' => (int) $d['min_pts'], 'w_t' => $wT, 'w_s' => $wS, 'w_x' => $wXSpatial, 'w_x_network' => $wXNetwork],
             'reused_run_ids' => $reused,
         ];
         Cache::forever(RunBatch::metaKey($batch->id), $meta);
