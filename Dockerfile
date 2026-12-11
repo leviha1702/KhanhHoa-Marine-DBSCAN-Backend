@@ -2,6 +2,8 @@
 FROM php:8.4-fpm-alpine AS base
 COPY --from=mlocati/php-extension-installer:latest /usr/bin/install-php-extensions /usr/local/bin/
 RUN install-php-extensions pdo_mysql redis zip bcmath intl pcntl opcache
+# Python phụ trợ cho chỉ số F5.1 (python/metrics.py): gói Alpine, không cần trình biên dịch.
+RUN apk add --no-cache python3 py3-numpy py3-scikit-learn
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 COPY docker/php.ini /usr/local/etc/php/conf.d/zz-khdb.ini
 WORKDIR /var/www/html

@@ -1,0 +1,71 @@
+"""F5.1 - chỉ số đánh giá phân cụm (Python chỉ làm việc phụ trợ, theo nguyên tắc dự án).
+
+Đầu vào (tệp JSON, đường dẫn ở tham số 1):
+  {"cells": [[row, col], ...], "runs": [{"run_id": 1, "features": [[zT, zS], ...], "labels": [0, -1, ...]}]}
+Đầu ra (stdout, JSON): [{"run_id", "n_clusters", "noise_ratio", "silhouette", "davies_bouldin", "spatial_fragments"}]
+
+- Silhouette, Davies-Bouldin (scikit-learn) tính trên các ô không phải nhiễu; dưới 2 cụm thì null (F5.1).
+- features là (zT, zS) chung cho cả 3 phương pháp để chỉ số so sánh được với nhau (F5.2).
+- spatial_fragments: số mảnh liên thông trung bình của mỗi cụm trên lưới ô biển kề 4 hướng (1 = liền khối);
+  0 khi không có cụm nào.
+"""
+import json
+import sys
+
+import numpy as np
+from sklearn.metrics import davies_bouldin_score, silhouette_score
+
+
+def fragments(cells, labels):
+    index = {(r, c): i for i, (r, c) in enumerate(cells)}
+    clusters = sorted({k for k in labels if k >= 0})
+    if not clusters:
+        return 0.0
+    counts = []
+    for k in clusters:
+        members = {i for i, lab in enumerate(labels) if lab == k}
+        seen, parts = set(), 0
+        for s in members:
+            if s in seen:
+                continue
+            parts += 1
+            stack = [s]
+            seen.add(s)
+            while stack:
+                r, c = cells[stack.pop()]
+                for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    j = index.get((r + dr, c + dc))
+                    if j is not None and j in members and j not in seen:
+                        seen.add(j)
+                        stack.append(j)
+        counts.append(parts)
+    return float(np.mean(counts))
+
+
+def evaluate(cells, run):
+    labels = np.asarray(run["labels"], dtype=int)
+    x = np.asarray(run["features"], dtype=float)
+    mask = labels >= 0
+    k = len(set(labels[mask].tolist()))
+    sil = db = None
+    if k >= 2 and mask.sum() > k:
+        sil = float(silhouette_score(x[mask], labels[mask]))
+        db = float(davies_bouldin_score(x[mask], labels[mask]))
+    return {
+        "run_id": run["run_id"],
+        "n_clusters": k,
+        "noise_ratio": float((~mask).mean()) if len(labels) else 0.0,
+        "silhouette": sil,
+        "davies_bouldin": db,
+        "spatial_fragments": fragments([tuple(c) for c in cells], labels.tolist()),
+    }
+
+
+def main(path):
+    with open(path) as f:
+        data = json.load(f)
+    json.dump([evaluate(data["cells"], r) for r in data["runs"]], sys.stdout)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
