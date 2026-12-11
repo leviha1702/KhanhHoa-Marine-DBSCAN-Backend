@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\V1\DatasetVersionController;
 use App\Http\Controllers\Api\V1\DataStatsController;
 use App\Http\Controllers\Api\V1\HealthController;
 use App\Http\Controllers\Api\V1\NetworkController;
+use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\PublicController;
 use App\Http\Controllers\Api\V1\RegionController;
 use App\Http\Controllers\Api\V1\RunController;
@@ -73,5 +74,13 @@ Route::prefix('v1')->group(function () {
         Route::get('runs/{run}', [RunController::class, 'show'])->middleware('can:runs.read');
         Route::get('runs/{run}/labels', [RunController::class, 'labels'])->middleware('can:runs.read');
         Route::delete('runs/{run}', [RunController::class, 'destroy'])->middleware('can:runs.write');
+
+        // F1.10 (Đ6)
+        Route::middleware('can:notifications.read')->group(function () {
+            Route::get('notifications', [NotificationController::class, 'index']);
+            Route::get('notifications/unread-count', [NotificationController::class, 'unreadCount']);
+            Route::post('notifications/read-all', [NotificationController::class, 'readAll']);
+            Route::post('notifications/{notification}/read', [NotificationController::class, 'read'])->whereNumber('notification');
+        });
     });
 });

@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Models\ClusteringRun;
+use App\Models\Notification;
 use App\Services\Dbscan\DbscanService;
 use App\Services\Dbscan\RunInputLoader;
 use App\Services\Metrics\PythonMetricsClient;
@@ -89,5 +90,9 @@ class RunDbscanJob implements ShouldQueue
         Cache::forever(ClusteringRun::metaKey($this->runId), [
             'algo_version' => DbscanService::ALGO_VERSION, 'error' => $e->getMessage(), 'finished_at' => now()->toIso8601String(),
         ]);
+        $run = ClusteringRun::find($this->runId);
+        if ($run && $run->batch_id === null) {
+            Notification::send($run->user_id, 'run_failed', "Lần chạy #{$run->id} ({$run->method}, {$run->month}) bị lỗi", "/app/lan-chay/{$run->id}");
+        }
     }
 }

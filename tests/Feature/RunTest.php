@@ -204,5 +204,6 @@ class RunTest extends TestCase
             ->assertJsonPath('message', 'Lần chạy bị lỗi. Kiểm tra tham số rồi chạy lại.');
         $this->assertSame('metrics.py lỗi (mã 1): chi tiết nội bộ', ClusteringRun::find($id)->meta()['error']);
         $this->getJson("/api/v1/runs/{$id}/labels")->assertStatus(409);
+        $this->assertDatabaseHas('notifications', ['type' => 'run_failed', 'link' => "/app/lan-chay/{$id}"]);
     }
 }
