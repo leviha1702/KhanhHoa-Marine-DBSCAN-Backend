@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\BatchController;
+use App\Http\Controllers\Api\V1\ComparisonController;
 use App\Http\Controllers\Api\V1\DatasetVersionController;
 use App\Http\Controllers\Api\V1\DataStatsController;
 use App\Http\Controllers\Api\V1\HealthController;
@@ -13,7 +14,7 @@ use App\Http\Controllers\Api\V1\RunController;
 use App\Http\Controllers\Api\V1\UserController;
 use Illuminate\Support\Facades\Route;
 
-// Tiền tố /api/v1. Quyền theo config/permissions.php (ma trận mục 7). Đợt 1: F1.1-F1.5, F2.1, F2.3-F2.6, F3.1-F3.4, F6.1-F6.2; Đ5: F4.1, F4.3-F4.5, F4.7, F5.1.
+// Tiền tố /api/v1. Quyền theo config/permissions.php (ma trận mục 7). Đợt 1: F1.1-F1.5, F2.1, F2.3-F2.6, F3.1-F3.4, F6.1-F6.2; Đ5: F4.1, F4.3-F4.5, F4.7, F5.1; Đ6: F4.6, F1.10; Đ7: F5.2-F5.4.
 Route::prefix('v1')->group(function () {
     Route::get('health', HealthController::class);
 
@@ -24,6 +25,7 @@ Route::prefix('v1')->group(function () {
         Route::get('{region}/months', 'months');
         Route::get('{region}/values', 'values');
     });
+    Route::get('public/regions/{region}/comparison', [ComparisonController::class, 'publicComparison']);
 
     // F1.1 đăng nhập
     Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:login');
@@ -83,6 +85,11 @@ Route::prefix('v1')->group(function () {
             Route::get('batches/{batch}', [BatchController::class, 'show']);
             Route::post('batches/{batch}/cancel', [BatchController::class, 'cancel']);
         });
+
+        // F5.2-F5.4 (Đ7)
+        Route::get('comparison', [ComparisonController::class, 'index'])->middleware('can:comparison.read');
+        Route::get('comparison/batches', [ComparisonController::class, 'batches'])->middleware('can:comparison.read');
+        Route::get('stability', [ComparisonController::class, 'stability'])->middleware('can:stability.read');
 
         // F1.10 (Đ6)
         Route::middleware('can:notifications.read')->group(function () {

@@ -17,4 +17,6 @@ return [
     'runs.read' => ['researcher', 'admin'],  // F4.7 xem lịch sử (admin xem để công bố F4.8)
     'runs.write' => ['researcher'],       // F4.1, F4.3-F4.5 chạy, F4.6 lô, F4.7 xóa
     'notifications.read' => ['researcher', 'admin'], // F1.10
+    'comparison.read' => ['researcher', 'admin'], // F5.2, F5.3 (người xem dùng bản công bố ở /public)
+    'stability.read' => ['researcher'],    // F5.4
 ];
