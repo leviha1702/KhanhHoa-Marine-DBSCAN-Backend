@@ -10,11 +10,11 @@ use App\Models\GridNetwork;
 use App\Models\Region;
 use App\Services\Audit\AuditLogger;
 use App\Services\Dbscan\RunParams;
+use App\Services\Evaluation\ClusterSummary;
 use App\Services\Grid\GridService;
 use App\Support\Paginated;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use OpenApi\Attributes as OA;
 
@@ -128,10 +128,9 @@ class RunController extends Controller
         }
         $region = Region::findOrFail($run->datasetVersion->region_id);
         $grid = $grids->grid($region);
-        $byCell = DB::table('cluster_labels')->where('run_id', $run->id)->pluck('label', 'cell_id');
-        $labels = array_map(fn ($c) => (int) ($byCell[$c[0]] ?? -1), $grid['cells'] ?? []);
+        $labels = ClusterSummary::labelsOnGrid($run, $grid['cells'] ?? []);
 
-        return response()->json(['run' => $this->present($run), 'labels' => $labels, 'clusters' => $this->summaries($run)]);
+        return response()->json(['run' => $this->present($run), 'labels' => $labels, 'clusters' => ClusterSummary::forRun($run)]);
     }
 
     #[OA\Delete(path: '/api/v1/runs/{id}', summary: 'Xóa lần chạy của chính mình (không xóa được khi đã công bố hoặc đang chạy)', tags: ['Phân cụm'], security: [['bearerAuth' => []]],
@@ -153,6 +152,12 @@ class RunController extends Controller
         AuditLogger::log($request->user()->id, 'run.delete', 'clustering_run', $run->id);
 
         return response()->json(['ok' => true]);
+    }
+
+    /** @return array<string, mixed> Dùng chung cho PublicationController và API công khai. */
+    public function presentRun(ClusteringRun $r): array
+    {
+        return $this->present($r);
     }
 
     /** @return array<string, mixed> */
@@ -177,25 +182,6 @@ class RunController extends Controller
             'message' => $r->status === 'failed' ? 'Lần chạy bị lỗi. Kiểm tra tham số rồi chạy lại.' : $warning,
             'created_at' => $r->created_at?->toIso8601String(),
         ];
-    }
-
-    /** @return list<array<string, float|int>> kích thước, diện tích (km²), T, S trung bình/min/max mỗi cụm */
-    private function summaries(ClusteringRun $run): array
-    {
-        $cellKm = Region::GRID_STEP * 111.32;
-        $rows = DB::table('cluster_labels as l')->join('cells as c', 'c.id', '=', 'l.cell_id')
-            ->join('observations as o', fn ($j) => $j->on('o.cell_id', '=', 'l.cell_id')
-                ->where('o.dataset_version_id', $run->dataset_version_id)->where('o.time', $run->month))
-            ->where('l.run_id', $run->id)->where('l.label', '>=', 0)
-            ->groupBy('l.label')->orderBy('l.label')
-            ->selectRaw('l.label, COUNT(*) size, SUM(COS(RADIANS(c.latitude))) cos_sum, AVG(o.thetao) t_mean, MIN(o.thetao) t_min, MAX(o.thetao) t_max, AVG(o.so) s_mean, MIN(o.so) s_min, MAX(o.so) s_max')
-            ->get();
-
-        return $rows->map(fn ($r) => [
-            'label' => (int) $r->label, 'size' => (int) $r->size, 'area_km2' => round($cellKm * $cellKm * (float) $r->cos_sum, 1),
-            't_mean' => round((float) $r->t_mean, 3), 't_min' => round((float) $r->t_min, 3), 't_max' => round((float) $r->t_max, 3),
-            's_mean' => round((float) $r->s_mean, 3), 's_min' => round((float) $r->s_min, 3), 's_max' => round((float) $r->s_max, 3),
-        ])->all();
     }
 
     private function invalid(string $field, string $message): JsonResponse

@@ -20,8 +20,7 @@ class RegionResource extends JsonResource
             'created_at' => $this->created_at?->toIso8601String(),
             'has_data' => (bool) ($this->active_version_exists ?? $this->activeVersion()->exists()),
             'versions_count' => $this->dataset_versions_count ?? $this->datasetVersions()->count(),
-            // F4.8 (công bố) thuộc Đợt 8: chưa có bản công bố nào.
-            'has_published' => false,
+            'has_published' => (bool) ($this->published_runs_exists ?? $this->publishedRuns()->exists()),
         ];
     }
 }

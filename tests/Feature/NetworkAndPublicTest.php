@@ -128,7 +128,8 @@ class NetworkAndPublicTest extends TestCase
     public function test_public_grid_values_months_and_cache(): void
     {
         $this->app['auth']->forgetGuards();
-        $this->getJson('/api/v1/public/regions')->assertOk()->assertJsonCount(1)->assertJsonPath('0.has_data', true);
+        // Từ Đ8 (R3): vùng chỉ hiện công khai khi có bản công bố; lưới, giá trị vẫn đọc được theo id vùng.
+        $this->getJson('/api/v1/public/regions')->assertOk()->assertJsonCount(0);
         $g = $this->getJson("/api/v1/public/regions/{$this->regionId}/grid")->assertOk();
         $g->assertJsonPath('grid.rows', 3)->assertJsonPath('grid.cols', 3)->assertJsonCount(8, 'cells')
             ->assertJsonPath('months', ['2023-06', '2023-07'])->assertJsonPath('domain.t', [28, 31]);

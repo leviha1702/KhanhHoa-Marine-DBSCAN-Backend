@@ -8,13 +8,14 @@ use App\Http\Controllers\Api\V1\DataStatsController;
 use App\Http\Controllers\Api\V1\HealthController;
 use App\Http\Controllers\Api\V1\NetworkController;
 use App\Http\Controllers\Api\V1\NotificationController;
+use App\Http\Controllers\Api\V1\PublicationController;
 use App\Http\Controllers\Api\V1\PublicController;
 use App\Http\Controllers\Api\V1\RegionController;
 use App\Http\Controllers\Api\V1\RunController;
 use App\Http\Controllers\Api\V1\UserController;
 use Illuminate\Support\Facades\Route;
 
-// Tiền tố /api/v1. Quyền theo config/permissions.php (ma trận mục 7). Đợt 1: F1.1-F1.5, F2.1, F2.3-F2.6, F3.1-F3.4, F6.1-F6.2; Đ5: F4.1, F4.3-F4.5, F4.7, F5.1; Đ6: F4.6, F1.10; Đ7: F5.2-F5.4.
+// Tiền tố /api/v1. Quyền theo config/permissions.php (ma trận mục 7). Đợt 1: F1.1-F1.5, F2.1, F2.3-F2.6, F3.1-F3.4, F6.1-F6.2; Đ5: F4.1, F4.3-F4.5, F4.7, F5.1; Đ6: F4.6, F1.10; Đ7: F5.2-F5.4; Đ8: F4.8, F6.3-F6.5.
 Route::prefix('v1')->group(function () {
     Route::get('health', HealthController::class);
 
@@ -24,6 +25,8 @@ Route::prefix('v1')->group(function () {
         Route::get('{region}/grid', 'grid');
         Route::get('{region}/months', 'months');
         Route::get('{region}/values', 'values');
+        Route::get('{region}/clusters', 'clusters');
+        Route::get('{region}/cells/{cellId}', 'cell')->whereNumber('cellId');
     });
     Route::get('public/regions/{region}/comparison', [ComparisonController::class, 'publicComparison']);
 
@@ -77,6 +80,10 @@ Route::prefix('v1')->group(function () {
         Route::get('runs/{run}', [RunController::class, 'show'])->middleware('can:runs.read');
         Route::get('runs/{run}/labels', [RunController::class, 'labels'])->middleware('can:runs.read');
         Route::delete('runs/{run}', [RunController::class, 'destroy'])->middleware('can:runs.write');
+
+        // F4.8 (Đ8)
+        Route::post('runs/{run}/publish', [PublicationController::class, 'publish'])->middleware('can:runs.publish');
+        Route::delete('runs/{run}/publish', [PublicationController::class, 'unpublish'])->middleware('can:runs.publish');
 
         // F4.6 (Đ6)
         Route::middleware('can:runs.write')->group(function () {

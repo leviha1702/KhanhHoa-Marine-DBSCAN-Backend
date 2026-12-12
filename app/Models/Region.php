@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /** Vùng nghiên cứu (ERD regions, F2.1). Bước lưới 1/12° của GLORYS12V1. */
@@ -28,6 +29,12 @@ class Region extends Model
     public function activeVersion(): HasOne
     {
         return $this->hasOne(DatasetVersion::class)->where('is_active', true);
+    }
+
+    /** Lần chạy đã công bố của vùng (qua dataset_versions), F4.8. */
+    public function publishedRuns(): HasManyThrough
+    {
+        return $this->hasManyThrough(ClusteringRun::class, DatasetVersion::class)->where('clustering_runs.is_published', true);
     }
 
     public function cells(): HasMany

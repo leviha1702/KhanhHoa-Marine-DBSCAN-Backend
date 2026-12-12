@@ -8,6 +8,7 @@ use App\Models\DatasetVersion;
 use App\Models\Region;
 use App\Models\RunBatch;
 use App\Services\Evaluation\ComparisonService;
+use App\Services\Publication\PublishService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -89,10 +90,10 @@ class ComparisonController extends Controller
         return response()->json($data)->header('Cache-Control', 'public, max-age=60');
     }
 
-    /** Khóa cache so sánh công khai; công bố/hủy công bố (F4.8, Đ8) xóa theo tiền tố vùng. */
+    /** Khóa cache so sánh công khai, gắn số phiên bản cache của vùng: công bố/hủy công bố (F4.8) làm khóa cũ hết dùng. */
     public static function publicCacheKey(int $regionId, string $from, string $to): string
     {
-        return "public:comparison:region:{$regionId}:{$from}:{$to}";
+        return 'public:comparison:region:'.$regionId.':v'.PublishService::cacheVersion($regionId).":{$from}:{$to}";
     }
 
     /** @return array{0: DatasetVersion, 1: RunBatch|JsonResponse|null, 2: string, 3: string} */
