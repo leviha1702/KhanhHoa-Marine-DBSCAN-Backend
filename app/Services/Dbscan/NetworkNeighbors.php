@@ -70,6 +70,24 @@ class NetworkNeighbors implements NeighborStrategy
         return $out;
     }
 
+    /**
+     * F4.2: D tới ứng viên gần thứ k của từng ô (bỏ ô có ít hơn k ứng viên trên mạng lưới).
+     *
+     * @return list<float>
+     */
+    public function kDistances(int $k): array
+    {
+        $out = [];
+        foreach ($this->dist as $row) {
+            if (count($row) >= $k) {
+                sort($row);
+                $out[] = $row[$k - 1];
+            }
+        }
+
+        return $out;
+    }
+
     /** @return list<float> ε dùng cho từng ô (bằng ε nếu không thích nghi). */
     public function epsilons(): array
     {

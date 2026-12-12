@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Jobs\RunDbscanJob;
 use App\Models\ClusteringRun;
+use App\Models\ConfigTemplate;
 use App\Models\DatasetVersion;
 use App\Models\GridNetwork;
 use App\Models\Region;
@@ -14,6 +15,7 @@ use App\Services\Evaluation\ClusterSummary;
 use App\Services\Grid\GridService;
 use App\Support\Paginated;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use OpenApi\Attributes as OA;
@@ -73,7 +75,7 @@ class RunController extends Controller
             'eps' => ['required', 'numeric', 'gt:0', 'max:100'],
             'min_pts' => ['required', 'integer', 'between:2,1000'],
             'w_t' => ['nullable', 'numeric', 'between:0,100'], 'w_s' => ['nullable', 'numeric', 'between:0,100'], 'w_x' => ['nullable', 'numeric', 'between:0,100'],
-            'network_id' => ['nullable', 'integer'],
+            'network_id' => ['nullable', 'integer'], 'template_id' => ['nullable', 'integer'],
         ], [
             'eps.gt' => 'ε phải lớn hơn 0.', 'min_pts.between' => 'MinPts là số nguyên từ 2.', 'min_pts.integer' => 'MinPts là số nguyên từ 2.',
             'w_t.between' => 'Trọng số không âm.', 'w_s.between' => 'Trọng số không âm.', 'w_x.between' => 'Trọng số không âm.',
@@ -96,6 +98,11 @@ class RunController extends Controller
                 return $this->invalid('network_id', 'Vùng chưa có mạng lưới sẵn sàng. Dựng mạng lưới (F3) trước khi chạy DBSCAN cải tiến.');
             }
             $params['network_id'] = $network->id;
+        }
+
+        // F4.9: lần chạy dùng mẫu của chính mình → tăng số lần dùng (G10, Redis). Lần chạy lưu bản sao tham số, không trỏ tới mẫu.
+        if (isset($d['template_id']) && ConfigTemplate::where('user_id', $request->user()->id)->whereKey($d['template_id'])->exists()) {
+            Cache::increment(ConfigTemplate::usesKey((int) $d['template_id']));
         }
 
         $reused = RunParams::reusable($params);
