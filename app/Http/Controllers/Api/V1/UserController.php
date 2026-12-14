@@ -133,6 +133,24 @@ class UserController extends Controller
         return response()->json(new UserResource($user));
     }
 
+    #[OA\Post(path: '/api/v1/users/{id}/reset-password', summary: 'F1.7 đặt lại mật khẩu tạm (hiện một lần), hủy mọi phiên, bắt đổi ở lần đăng nhập sau', tags: ['Tài khoản'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        responses: [new OA\Response(response: 200, description: '{temporary_password}'), new OA\Response(response: 422, description: 'Đặt lại mật khẩu của chính mình (dùng F1.3)')])]
+    public function resetPassword(Request $request, User $user): JsonResponse
+    {
+        if ($user->id === $request->user()->id) {
+            return $this->reject('Đổi mật khẩu của chính bạn ở trang Đổi mật khẩu (F1.3).');
+        }
+        $temporary = $this->temporaryPassword();
+        // Đổi mật khẩu làm AuthenticateSession (Sanctum) đăng xuất mọi phiên cookie; token Bearer xóa riêng.
+        $user->forceFill(['password' => $temporary])->save();
+        $user->tokens()->delete();
+        $user->setMustChangePassword(true);
+        AuditLogger::log($request->user()->id, 'user.reset_password', 'user', $user->id);
+
+        return response()->json(['temporary_password' => $temporary, 'user' => new UserResource($user->fresh())]);
+    }
+
     private function reject(string $message): JsonResponse
     {
         return response()->json(['message' => $message], 422);

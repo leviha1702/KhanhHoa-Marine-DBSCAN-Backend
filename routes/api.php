@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\V1\AuditLogController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\BatchController;
 use App\Http\Controllers\Api\V1\ComparisonController;
@@ -50,6 +51,8 @@ Route::prefix('v1')->group(function () {
             Route::post('users', [UserController::class, 'store']);
             Route::get('users/{user}', [UserController::class, 'show']);
             Route::patch('users/{user}', [UserController::class, 'update']);
+            Route::post('users/{user}/reset-password', [UserController::class, 'resetPassword'])->middleware('throttle:20,1'); // F1.7
+            Route::get('audit-logs', [AuditLogController::class, 'index']); // F1.6
         });
 
         // F2.1
