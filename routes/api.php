@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\BatchController;
 use App\Http\Controllers\Api\V1\ComparisonController;
 use App\Http\Controllers\Api\V1\DatasetVersionController;
+use App\Http\Controllers\Api\V1\FeedbackController;
 use App\Http\Controllers\Api\V1\DataStatsController;
 use App\Http\Controllers\Api\V1\HealthController;
 use App\Http\Controllers\Api\V1\KDistanceController;
@@ -35,6 +36,8 @@ Route::prefix('v1')->group(function () {
     Route::get('public/regions/{region}/comparison', [ComparisonController::class, 'publicComparison']);
 
     // F1.1 đăng nhập
+    Route::post('feedbacks', [FeedbackController::class, 'store'])->middleware('throttle:feedback'); // F1.8, không cần đăng nhập
+
     Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:login');
     Route::get('auth/session', [AuthController::class, 'session']);
     if (config('khdb.dev_tokens')) {
@@ -121,6 +124,13 @@ Route::prefix('v1')->group(function () {
         Route::get('stability', [ComparisonController::class, 'stability'])->middleware('can:stability.read');
 
         // F1.10 (Đ6)
+        // F1.9 quản lý phản hồi
+        Route::middleware('can:feedbacks.manage')->group(function () {
+            Route::get('feedbacks', [FeedbackController::class, 'index']);
+            Route::patch('feedbacks/{feedback}', [FeedbackController::class, 'update'])->whereNumber('feedback');
+            Route::get('feedbacks/{feedback}/images/{n}', [FeedbackController::class, 'image'])->whereNumber(['feedback', 'n']);
+        });
+
         Route::middleware('can:notifications.read')->group(function () {
             Route::get('notifications', [NotificationController::class, 'index']);
             Route::get('notifications/unread-count', [NotificationController::class, 'unreadCount']);
