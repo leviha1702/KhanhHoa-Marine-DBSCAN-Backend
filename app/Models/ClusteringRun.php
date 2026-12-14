@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
- * Một lần chạy DBSCAN (ERD clustering_runs, F4.3-F4.5): tham số + chỉ số F5.1.
+ * Một lần chạy DBSCAN (ERD clustering_runs, F4.3-F4.5): tham số + chỉ số F5.1. delta chỉ có nghĩa với F4.5 (NULL = không dùng Δ).
  * Phiên bản mã thuật toán không có cột (G1): xem App\Services\Dbscan\DbscanService::ALGO_VERSION.
  */
 class ClusteringRun extends Model
@@ -17,16 +17,21 @@ class ClusteringRun extends Model
     public const NETWORK_METHODS = ['network', 'network_adaptive'];
 
     protected $fillable = [
-        'user_id', 'batch_id', 'dataset_version_id', 'network_id', 'method', 'month', 'eps', 'min_pts', 'w_t', 'w_s', 'w_x',
-        'status', 'n_clusters', 'noise_ratio', 'silhouette', 'davies_bouldin', 'spatial_fragments', 'ari_prev_month', 'runtime_ms', 'is_published',
+        'user_id', 'batch_id', 'dataset_version_id', 'network_id', 'method', 'month', 'eps', 'min_pts', 'w_t', 'w_s', 'w_x', 'delta',
+        'status', 'n_clusters', 'noise_ratio', 'silhouette', 'davies_bouldin', 'spatial_fragments', 'within_cluster_sd', 'largest_cluster_ratio',
+        'ari_prev_month', 'runtime_ms', 'is_published',
     ];
+
+    /** Chỉ số F5.1 do python/metrics.py tính, ghi vào cột cùng tên. */
+    public const METRIC_COLUMNS = ['n_clusters', 'noise_ratio', 'silhouette', 'davies_bouldin', 'spatial_fragments', 'within_cluster_sd', 'largest_cluster_ratio'];
 
     protected function casts(): array
     {
         return [
-            'eps' => 'float', 'min_pts' => 'integer', 'w_t' => 'float', 'w_s' => 'float', 'w_x' => 'float',
+            'eps' => 'float', 'min_pts' => 'integer', 'w_t' => 'float', 'w_s' => 'float', 'w_x' => 'float', 'delta' => 'float',
             'n_clusters' => 'integer', 'noise_ratio' => 'float', 'silhouette' => 'float', 'davies_bouldin' => 'float',
-            'spatial_fragments' => 'float', 'ari_prev_month' => 'float', 'runtime_ms' => 'integer', 'is_published' => 'boolean',
+            'spatial_fragments' => 'float', 'within_cluster_sd' => 'float', 'largest_cluster_ratio' => 'float',
+            'ari_prev_month' => 'float', 'runtime_ms' => 'integer', 'is_published' => 'boolean',
         ];
     }
 

@@ -59,7 +59,7 @@ class RunDbscanJob implements ShouldQueue
 
         memory_reset_peak_usage();
         $t0 = hrtime(true);
-        $labels = $dbscan->cluster($loader->strategy($run, $in), $run->min_pts);
+        $labels = $loader->labels($dbscan, $run, $in);
         $runtimeMs = (int) round((hrtime(true) - $t0) / 1e6);
         $peak = memory_get_peak_usage(true);
 
@@ -88,11 +88,7 @@ class RunDbscanJob implements ShouldQueue
         $m = $metrics->evaluate(array_map(null, $in['rows'], $in['cols']), [['run_id' => $run->id, 'features' => $features, 'labels' => $labels]])[$run->id];
         $metricsMs = (int) round((hrtime(true) - $t2) / 1e6);
 
-        $run->update([
-            'status' => 'done', 'runtime_ms' => $runtimeMs,
-            'n_clusters' => $m['n_clusters'], 'noise_ratio' => $m['noise_ratio'], 'silhouette' => $m['silhouette'],
-            'davies_bouldin' => $m['davies_bouldin'], 'spatial_fragments' => $m['spatial_fragments'],
-        ]);
+        $run->update(['status' => 'done', 'runtime_ms' => $runtimeMs, ...array_intersect_key($m, array_flip(ClusteringRun::METRIC_COLUMNS))]);
         $meta = [
             'algo_version' => DbscanService::ALGO_VERSION, 'peak_memory_bytes' => $peak, 'cells' => count($labels),
             'labels_ms' => $labelsMs, 'metrics_ms' => $metricsMs, 'finished_at' => now()->toIso8601String(),

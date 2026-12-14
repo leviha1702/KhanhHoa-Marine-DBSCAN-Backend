@@ -15,7 +15,7 @@ class ComparisonService
 {
     public const METHOD_ORDER = ['baseline', 'spatial', 'network', 'network_adaptive'];
 
-    private const METRICS = ['silhouette', 'davies_bouldin', 'noise_ratio', 'n_clusters', 'spatial_fragments', 'runtime_ms'];
+    private const METRICS = ['silhouette', 'davies_bouldin', 'noise_ratio', 'n_clusters', 'spatial_fragments', 'within_cluster_sd', 'largest_cluster_ratio', 'runtime_ms'];
 
     /** @return list<int> */
     public function batchRunIds(RunBatch $batch): array
@@ -69,6 +69,8 @@ class ComparisonService
                 'noise_ratio' => $r->noise_ratio === null ? null : (float) $r->noise_ratio,
                 'n_clusters' => $r->n_clusters === null ? null : (int) $r->n_clusters,
                 'spatial_fragments' => $r->spatial_fragments === null ? null : (float) $r->spatial_fragments,
+                'within_cluster_sd' => $r->within_cluster_sd === null ? null : (float) $r->within_cluster_sd,
+                'largest_cluster_ratio' => $r->largest_cluster_ratio === null ? null : (float) $r->largest_cluster_ratio,
                 'runtime_ms' => $r->runtime_ms === null ? null : (int) $r->runtime_ms,
                 'ari_prev_month' => $r->ari_prev_month === null ? null : (float) $r->ari_prev_month,
             ];

@@ -70,9 +70,11 @@ class ReportBuilder
     /** @return list<list<string|int|float|null>> */
     private function metricRows(array $d): array
     {
-        $out = [['Phương pháp', 'Số tháng', 'Silhouette (cao tốt)', 'Davies-Bouldin (thấp tốt)', 'Tỷ lệ nhiễu', 'Số mảnh/cụm (1 liền khối)', 'Số cụm TB', 'Thời gian TB (ms)']];
+        $out = [['Phương pháp', 'Số tháng', 'Silhouette (cao tốt)', 'Davies-Bouldin (thấp tốt)', 'Tỷ lệ nhiễu', 'Số mảnh/cụm (1 liền khối)',
+            'Độ lệch trong cụm (thấp tốt)', 'Tỷ lệ cụm lớn nhất', 'Số cụm TB', 'Thời gian TB (ms)']];
         foreach ($d['rows'] as $r) {
-            $out[] = [self::METHOD_LABEL[$r['method']], $r['months'], $r['silhouette'], $r['davies_bouldin'], $r['noise_ratio'], $r['spatial_fragments'], $r['n_clusters'], $r['runtime_ms']];
+            $out[] = [self::METHOD_LABEL[$r['method']], $r['months'], $r['silhouette'], $r['davies_bouldin'], $r['noise_ratio'], $r['spatial_fragments'],
+                $r['within_cluster_sd'], $r['largest_cluster_ratio'], $r['n_clusters'], $r['runtime_ms']];
         }
 
         return $out;
@@ -81,10 +83,11 @@ class ReportBuilder
     /** @return list<list<string|int|float|null>> */
     private function seriesRows(array $d): array
     {
-        $out = [['Tháng', 'Phương pháp', 'Lần chạy', 'Silhouette', 'Davies-Bouldin', 'Tỷ lệ nhiễu', 'Số cụm', 'Số mảnh/cụm', 'ARI với tháng trước']];
+        $out = [['Tháng', 'Phương pháp', 'Lần chạy', 'Silhouette', 'Davies-Bouldin', 'Tỷ lệ nhiễu', 'Số cụm', 'Số mảnh/cụm', 'Độ lệch trong cụm', 'Tỷ lệ cụm lớn nhất', 'ARI với tháng trước']];
         foreach ($d['series'] as $p) {
             foreach ($p['values'] as $m => $r) {
-                $out[] = [$p['month'], self::METHOD_LABEL[$m], $r['id'], $r['silhouette'], $r['davies_bouldin'], $r['noise_ratio'], $r['n_clusters'], $r['spatial_fragments'], $r['ari_prev_month']];
+                $out[] = [$p['month'], self::METHOD_LABEL[$m], $r['id'], $r['silhouette'], $r['davies_bouldin'], $r['noise_ratio'], $r['n_clusters'], $r['spatial_fragments'],
+                    $r['within_cluster_sd'], $r['largest_cluster_ratio'], $r['ari_prev_month']];
             }
         }
 
@@ -101,7 +104,7 @@ class ReportBuilder
             ['Lô', '#'.$d['batch']->id.' ('.($d['batch']->user?->name ?? '').')'], ['Thuật toán', implode(', ', array_map(fn ($m) => self::METHOD_LABEL[$m] ?? $m, $d['meta']['methods'] ?? []))],
             ['Khoảng tháng của lô', ($d['meta']['month_from'] ?? '').' - '.($d['meta']['month_to'] ?? '')], ['ε', $p['eps'] ?? null], ['MinPts', $p['min_pts'] ?? null],
             ['Trọng số nhiệt độ / độ mặn', ($p['w_t'] ?? '').' / '.($p['w_s'] ?? '')], ['Trọng số không gian (F4.4)', $p['w_x'] ?? null],
-            ['Trọng số khoảng cách (F4.5)', $p['w_x_network'] ?? 0], ['Mạng lưới', $d['meta']['network_id'] ?? null], ['Phiên bản mã thuật toán', DbscanService::ALGO_VERSION],
+            ['Trọng số khoảng cách (F4.5)', $p['w_x_network'] ?? 0], ['Ngưỡng đồng nhất cụm Δ (F4.5)', $p['delta'] ?? 'không dùng'], ['Mạng lưới', $d['meta']['network_id'] ?? null], ['Phiên bản mã thuật toán', DbscanService::ALGO_VERSION],
         ];
     }
 
@@ -194,7 +197,8 @@ class ReportBuilder
             $rows = $this->metricRows($d);
             foreach ($rows as $i => &$r) {
                 if ($i > 0) {
-                    $r = [$r[0], $r[1], $num($r[2]), $num($r[3]), $num($r[4] === null ? null : $r[4] * 100, 1).' %', $num($r[5], 2), $num($r[6], 1), $num($r[7], 0)];
+                    $r = [$r[0], $r[1], $num($r[2]), $num($r[3]), $num($r[4] === null ? null : $r[4] * 100, 1).' %', $num($r[5], 2),
+                        $num($r[6], 2), $r[7] === null ? '-' : $num($r[7] * 100, 1).' %', $num($r[8], 1), $num($r[9], 0)];
                 }
             }
             unset($r);

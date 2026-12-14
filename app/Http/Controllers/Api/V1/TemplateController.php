@@ -25,7 +25,7 @@ class TemplateController extends Controller
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(required: ['name', 'method', 'params'], properties: [
             new OA\Property(property: 'name', type: 'string', maxLength: 100),
             new OA\Property(property: 'method', type: 'string', enum: ClusteringRun::METHODS),
-            new OA\Property(property: 'params', type: 'object', description: '{eps, min_pts, w_t, w_s, w_x, network_id?}'),
+            new OA\Property(property: 'params', type: 'object', description: '{eps, min_pts, w_t, w_s, w_x, network_id?, delta?}'),
         ])),
         responses: [new OA\Response(response: 201, description: 'Đã tạo'), new OA\Response(response: 422, description: 'Tên trùng hoặc tham số sai')])]
     public function store(Request $request): JsonResponse
@@ -76,15 +76,18 @@ class TemplateController extends Controller
             'params.min_pts' => [$partial && ! $request->has('params') ? 'sometimes' : 'required', 'integer', 'between:2,1000'],
             'params.w_t' => ['nullable', 'numeric', 'between:0,100'], 'params.w_s' => ['nullable', 'numeric', 'between:0,100'],
             'params.w_x' => ['nullable', 'numeric', 'between:0,100'], 'params.network_id' => ['nullable', 'integer'],
+            'params.delta' => ['nullable', 'numeric', 'gt:0', 'max:100'],
         ], [
             'name.unique' => 'Tên mẫu trùng với một mẫu khác của bạn.', 'name.required' => 'Nhập tên mẫu.',
             'params.eps.gt' => 'ε phải lớn hơn 0.', 'params.min_pts.between' => 'MinPts là số nguyên từ 2.', 'params.min_pts.integer' => 'MinPts là số nguyên từ 2.',
+            'params.delta.gt' => 'Δ phải lớn hơn 0 (bỏ trống nếu không dùng).',
         ]);
         if (isset($d['params'])) {
             $p = $d['params'];
             $d['params'] = [
                 'eps' => (float) $p['eps'], 'min_pts' => (int) $p['min_pts'], 'w_t' => (float) ($p['w_t'] ?? 1), 'w_s' => (float) ($p['w_s'] ?? 1),
                 'w_x' => (float) ($p['w_x'] ?? 0), 'network_id' => isset($p['network_id']) ? (int) $p['network_id'] : null,
+                'delta' => isset($p['delta']) ? (float) $p['delta'] : null,
             ];
         }
 

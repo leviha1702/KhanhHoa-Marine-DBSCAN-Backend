@@ -63,6 +63,7 @@ class RunController extends Controller
             new OA\Property(property: 'w_t', type: 'number', default: 1), new OA\Property(property: 'w_s', type: 'number', default: 1),
             new OA\Property(property: 'w_x', type: 'number', default: 0, description: 'Bỏ qua với baseline'),
             new OA\Property(property: 'network_id', type: 'integer', description: 'Bắt buộc với network, network_adaptive'),
+            new OA\Property(property: 'delta', type: 'number', nullable: true, example: 0.4, description: 'F4.5: ngưỡng đồng nhất cụm Δ (z); bỏ trống = không dùng. Bỏ qua với baseline, spatial'),
         ])),
         responses: [new OA\Response(response: 202, description: 'Đã xếp hàng'), new OA\Response(response: 200, description: 'Dùng lại lần chạy trùng (reused = true)'),
             new OA\Response(response: 422, description: 'Tham số sai, tháng không có dữ liệu, vùng chưa có mạng lưới')])]
@@ -76,13 +77,16 @@ class RunController extends Controller
             'min_pts' => ['required', 'integer', 'between:2,1000'],
             'w_t' => ['nullable', 'numeric', 'between:0,100'], 'w_s' => ['nullable', 'numeric', 'between:0,100'], 'w_x' => ['nullable', 'numeric', 'between:0,100'],
             'network_id' => ['nullable', 'integer'], 'template_id' => ['nullable', 'integer'],
+            'delta' => ['nullable', 'numeric', 'gt:0', 'max:100'],
         ], [
             'eps.gt' => 'ε phải lớn hơn 0.', 'min_pts.between' => 'MinPts là số nguyên từ 2.', 'min_pts.integer' => 'MinPts là số nguyên từ 2.',
             'w_t.between' => 'Trọng số không âm.', 'w_s.between' => 'Trọng số không âm.', 'w_x.between' => 'Trọng số không âm.',
+            'delta.gt' => 'Δ phải lớn hơn 0 (bỏ trống nếu không dùng).',
         ]);
         $version = DatasetVersion::findOrFail($d['dataset_version_id']);
         $params = RunParams::make($version->id, $d['method'], $d['month'], (float) $d['eps'], (int) $d['min_pts'],
-            (float) ($d['w_t'] ?? 1), (float) ($d['w_s'] ?? 1), (float) ($d['w_x'] ?? 0), null);
+            (float) ($d['w_t'] ?? 1), (float) ($d['w_s'] ?? 1), (float) ($d['w_x'] ?? 0), null,
+            isset($d['delta']) ? (float) $d['delta'] : null);
         if ($params['w_t'] + $params['w_s'] <= 0) {
             return $this->invalid('w_t', 'Trọng số nhiệt độ và độ mặn không được cùng bằng 0.');
         }
@@ -182,8 +186,10 @@ class RunController extends Controller
             'id' => $r->id, 'user_id' => $r->user_id, 'user_name' => $r->user?->name, 'batch_id' => $r->batch_id,
             'dataset_version_id' => $r->dataset_version_id, 'region_id' => $r->datasetVersion?->region_id, 'network_id' => $r->network_id,
             'method' => $r->method, 'month' => $r->month, 'eps' => $r->eps, 'min_pts' => $r->min_pts, 'w_t' => $r->w_t, 'w_s' => $r->w_s, 'w_x' => $r->w_x,
+            'delta' => $r->delta,
             'status' => $r->status, 'n_clusters' => $r->n_clusters, 'noise_ratio' => $r->noise_ratio, 'silhouette' => $r->silhouette,
-            'davies_bouldin' => $r->davies_bouldin, 'spatial_fragments' => $r->spatial_fragments, 'ari_prev_month' => $r->ari_prev_month,
+            'davies_bouldin' => $r->davies_bouldin, 'spatial_fragments' => $r->spatial_fragments,
+            'within_cluster_sd' => $r->within_cluster_sd, 'largest_cluster_ratio' => $r->largest_cluster_ratio, 'ari_prev_month' => $r->ari_prev_month,
             'runtime_ms' => $r->runtime_ms, 'is_published' => $r->is_published,
             'algo_version' => $meta['algo_version'] ?? null, 'peak_memory_bytes' => $meta['peak_memory_bytes'] ?? null,
             'message' => $r->status === 'failed' ? 'Lần chạy bị lỗi. Kiểm tra tham số rồi chạy lại.' : $warning,

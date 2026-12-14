@@ -58,6 +58,18 @@ class RunInputLoader
         return ['adjacency' => $adj, 'd0' => $d0];
     }
 
+    /** Nhãn cụm của lần chạy: F4.5 có delta dùng clusterHomogeneous, còn lại dùng cluster() (khớp sklearn với F4.3, F4.4). */
+    public function labels(DbscanService $dbscan, ClusteringRun $run, array $in): array
+    {
+        if (! $run->usesNetwork() || $run->delta === null) {
+            return $dbscan->cluster($this->strategy($run, $in), $run->min_pts);
+        }
+        $ts = DbscanService::features('baseline', $in['t'], $in['s'], [], [], $run->w_t, $run->w_s, 0.0);
+        $net = $this->network((int) $run->network_id, $in['ids']);
+
+        return $dbscan->clusterHomogeneous($this->networkStrategy($run, $in, $ts, $net), $run->min_pts, $ts, $run->delta, $net['adjacency']);
+    }
+
     /** Cách tìm lân cận theo biến thể của lần chạy. */
     public function strategy(ClusteringRun $run, array $in): NeighborStrategy
     {
@@ -67,10 +79,17 @@ class RunInputLoader
             return new EuclideanNeighbors($x, $run->eps);
         }
         $ts = DbscanService::features('baseline', $in['t'], $in['s'], [], [], $run->w_t, $run->w_s, 0.0);
-        $net = $this->network((int) $run->network_id, $in['ids']);
-        $latLon = array_map(null, $in['lat'], $in['lon']);
 
-        return new NetworkNeighbors($ts, $latLon, $net['adjacency'], (int) $run->network->h, $run->eps, $run->w_x, $net['d0'],
+        return $this->networkStrategy($run, $in, $ts, $this->network((int) $run->network_id, $in['ids']));
+    }
+
+    /**
+     * @param  list<list<float>>  $ts
+     * @param  array{adjacency: list<list<int>>, d0: float}  $net
+     */
+    private function networkStrategy(ClusteringRun $run, array $in, array $ts, array $net): NetworkNeighbors
+    {
+        return new NetworkNeighbors($ts, array_map(null, $in['lat'], $in['lon']), $net['adjacency'], (int) $run->network->h, $run->eps, $run->w_x, $net['d0'],
             adaptive: $run->method === 'network_adaptive', minPts: $run->min_pts);
     }
 }

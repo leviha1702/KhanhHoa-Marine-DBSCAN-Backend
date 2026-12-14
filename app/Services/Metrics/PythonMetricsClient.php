@@ -6,7 +6,8 @@ use Illuminate\Support\Facades\Process;
 use RuntimeException;
 
 /**
- * Gọi python/metrics.py (F5.1): Silhouette, Davies-Bouldin, số cụm, tỷ lệ nhiễu, số mảnh không gian.
+ * Gọi python/metrics.py (F5.1): Silhouette, Davies-Bouldin, số cụm, tỷ lệ nhiễu, số mảnh không gian,
+ * độ lệch chuẩn trong cụm, tỷ lệ cụm lớn nhất.
  * Trao đổi qua tệp JSON tạm của worker; nhiều lần chạy gom vào một lần gọi (10.2 #7, dùng cho lô ở Đ6).
  */
 class PythonMetricsClient
@@ -16,7 +17,7 @@ class PythonMetricsClient
     /**
      * @param  list<array{0: int, 1: int}>  $cells  [row, col] từng ô, cùng thứ tự với features/labels
      * @param  list<array{run_id: int, features: list<array{0: float, 1: float}>, labels: list<int>, cells?: list<array{0: int, 1: int}>}>  $runs  cells riêng từng lần chạy (lô nhiều tháng)
-     * @return array<int, array{n_clusters: int, noise_ratio: float, silhouette: ?float, davies_bouldin: ?float, spatial_fragments: float}>
+     * @return array<int, array{n_clusters: int, noise_ratio: float, silhouette: ?float, davies_bouldin: ?float, spatial_fragments: float, within_cluster_sd: ?float, largest_cluster_ratio: float}>
      */
     public function evaluate(array $cells, array $runs): array
     {

@@ -46,6 +46,7 @@ class BatchController extends Controller
             new OA\Property(property: 'w_x', type: 'number', description: 'Trọng số tọa độ cho DBSCAN có không gian (F4.4)'),
             new OA\Property(property: 'w_x_network', type: 'number', default: 0, description: 'Trọng số khoảng cách cho DBSCAN cải tiến (F4.5)'),
             new OA\Property(property: 'network_id', type: 'integer', description: 'Cho network, network_adaptive; bỏ trống = mạng lưới mới nhất sẵn sàng của vùng'),
+            new OA\Property(property: 'delta', type: 'number', nullable: true, description: 'F4.5: ngưỡng đồng nhất cụm Δ; bỏ trống = không dùng'),
         ])),
         responses: [new OA\Response(response: 202, description: 'Đã tạo lô'), new OA\Response(response: 409, description: 'Đang có lô chạy'), new OA\Response(response: 422, description: 'Tham số sai')])]
     public function store(Request $request): JsonResponse
@@ -57,7 +58,10 @@ class BatchController extends Controller
             'eps' => ['required', 'numeric', 'gt:0', 'max:100'], 'min_pts' => ['required', 'integer', 'between:2,1000'],
             'w_t' => ['nullable', 'numeric', 'between:0,100'], 'w_s' => ['nullable', 'numeric', 'between:0,100'], 'w_x' => ['nullable', 'numeric', 'between:0,100'],
             'w_x_network' => ['nullable', 'numeric', 'between:0,100'], 'network_id' => ['nullable', 'integer'],
-        ], ['methods.required' => 'Chọn ít nhất một thuật toán.', 'methods.min' => 'Chọn ít nhất một thuật toán.', 'eps.gt' => 'ε phải lớn hơn 0.', 'min_pts.between' => 'MinPts là số nguyên từ 2.']);
+            'delta' => ['nullable', 'numeric', 'gt:0', 'max:100'],
+        ], ['methods.required' => 'Chọn ít nhất một thuật toán.', 'methods.min' => 'Chọn ít nhất một thuật toán.', 'eps.gt' => 'ε phải lớn hơn 0.', 'min_pts.between' => 'MinPts là số nguyên từ 2.',
+            'delta.gt' => 'Δ phải lớn hơn 0 (bỏ trống nếu không dùng).']);
+        $delta = isset($d['delta']) ? (float) $d['delta'] : null;
         $user = $request->user();
         if (RunBatch::where('user_id', $user->id)->whereIn('status', ['queued', 'running'])->exists()) {
             return response()->json(['message' => 'Bạn đang có một lô chạy. Chờ lô xong hoặc hủy lô trước khi tạo lô mới.'], 409);
@@ -99,7 +103,7 @@ class BatchController extends Controller
         foreach ($months as $month) {
             foreach ($d['methods'] as $method) {
                 $wX = in_array($method, ClusteringRun::NETWORK_METHODS, true) ? $wXNetwork : $wXSpatial;
-                $params = RunParams::make($version->id, $method, $month, (float) $d['eps'], (int) $d['min_pts'], $wT, $wS, $wX, $networkId);
+                $params = RunParams::make($version->id, $method, $month, (float) $d['eps'], (int) $d['min_pts'], $wT, $wS, $wX, $networkId, $delta);
                 if ($run = RunParams::reusable($params)) {
                     $reused[] = $run->id;
 
@@ -112,7 +116,7 @@ class BatchController extends Controller
         $meta = [
             'dataset_version_id' => $version->id, 'region_id' => $version->region_id, 'methods' => array_values($d['methods']),
             'month_from' => $months[0], 'month_to' => end($months), 'network_id' => $networkId,
-            'params' => ['eps' => (float) $d['eps'], 'min_pts' => (int) $d['min_pts'], 'w_t' => $wT, 'w_s' => $wS, 'w_x' => $wXSpatial, 'w_x_network' => $wXNetwork],
+            'params' => ['eps' => (float) $d['eps'], 'min_pts' => (int) $d['min_pts'], 'w_t' => $wT, 'w_s' => $wS, 'w_x' => $wXSpatial, 'w_x_network' => $wXNetwork, 'delta' => $delta],
             'reused_run_ids' => $reused,
         ];
         Cache::forever(RunBatch::metaKey($batch->id), $meta);

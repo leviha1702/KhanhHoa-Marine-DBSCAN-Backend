@@ -150,9 +150,10 @@ class PublicController extends Controller
         return [
             'id' => $r->id, 'user_id' => null, 'user_name' => null, 'batch_id' => null, 'dataset_version_id' => $r->dataset_version_id,
             'region_id' => $r->datasetVersion?->region_id, 'network_id' => $r->network_id, 'method' => $r->method, 'month' => $r->month,
-            'eps' => $r->eps, 'min_pts' => $r->min_pts, 'w_t' => $r->w_t, 'w_s' => $r->w_s, 'w_x' => $r->w_x, 'status' => $r->status,
+            'eps' => $r->eps, 'min_pts' => $r->min_pts, 'w_t' => $r->w_t, 'w_s' => $r->w_s, 'w_x' => $r->w_x, 'delta' => $r->delta, 'status' => $r->status,
             'n_clusters' => $r->n_clusters, 'noise_ratio' => $r->noise_ratio, 'silhouette' => $r->silhouette, 'davies_bouldin' => $r->davies_bouldin,
-            'spatial_fragments' => $r->spatial_fragments, 'ari_prev_month' => $r->ari_prev_month, 'runtime_ms' => $r->runtime_ms,
+            'spatial_fragments' => $r->spatial_fragments, 'within_cluster_sd' => $r->within_cluster_sd, 'largest_cluster_ratio' => $r->largest_cluster_ratio,
+            'ari_prev_month' => $r->ari_prev_month, 'runtime_ms' => $r->runtime_ms,
             'is_published' => true, 'created_at' => $r->created_at?->toIso8601String(),
         ];
     }

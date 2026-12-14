@@ -100,10 +100,7 @@ class FinalizeBatchJob implements ShouldQueue
         $result = $metrics->evaluate([], $payload);
         foreach ($runs as $r) {
             $m = $result[$r->id];
-            $r->update([
-                'status' => 'done', 'n_clusters' => $m['n_clusters'], 'noise_ratio' => $m['noise_ratio'], 'silhouette' => $m['silhouette'],
-                'davies_bouldin' => $m['davies_bouldin'], 'spatial_fragments' => $m['spatial_fragments'],
-            ]);
+            $r->update(['status' => 'done', ...array_intersect_key($m, array_flip(ClusteringRun::METRIC_COLUMNS))]);
             $meta = $r->meta();
             unset($meta['labels_ready']);
             Cache::forever(ClusteringRun::metaKey($r->id), [...$meta, 'finished_at' => now()->toIso8601String()]);

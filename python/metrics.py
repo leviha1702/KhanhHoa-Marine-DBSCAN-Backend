@@ -3,12 +3,18 @@
 Đầu vào (tệp JSON, đường dẫn ở tham số 1):
   {"cells": [[row, col], ...], "runs": [{"run_id": 1, "features": [[zT, zS], ...], "labels": [0, -1, ...], "cells"?: [[row, col], ...]}]}
   "cells" trong từng run (tùy chọn) thay cho "cells" chung: lô nhiều tháng gom vào một lần gọi (10.2 #7).
-Đầu ra (stdout, JSON): [{"run_id", "n_clusters", "noise_ratio", "silhouette", "davies_bouldin", "spatial_fragments"}]
+Đầu ra (stdout, JSON): [{"run_id", "n_clusters", "noise_ratio", "silhouette", "davies_bouldin", "spatial_fragments",
+  "within_cluster_sd", "largest_cluster_ratio"}]
 
 - Silhouette, Davies-Bouldin (scikit-learn) tính trên các ô không phải nhiễu; dưới 2 cụm thì null (F5.1).
+  Hai chỉ số này chỉ đo trên (zT, zS) nên thiên về phương pháp không ràng buộc không gian: hai vùng nước giống nhau nhưng
+  nằm xa nhau bị tách thành 2 cụm thì bị trừ điểm. Đọc kèm các chỉ số dưới (tiêu chí chốt 2026-12-14).
 - features là (zT, zS) chung cho cả 3 phương pháp để chỉ số so sánh được với nhau (F5.2).
 - spatial_fragments: số mảnh liên thông trung bình của mỗi cụm trên lưới ô biển kề 4 hướng (1 = liền khối);
   0 khi không có cụm nào.
+- within_cluster_sd: độ lệch chuẩn trong cụm = sqrt(tổng bình phương khoảng cách từ ô tới tâm cụm của nó / số ô không nhiễu),
+  đơn vị z; thấp hơn = cụm đồng nhất hơn về T, S. Một cụm phủ cả vùng cho giá trị gần sqrt(2). Không có cụm: null.
+- largest_cluster_ratio: số ô của cụm lớn nhất / tổng số ô (kể cả nhiễu); gần 1 = gần như cả vùng là một cụm. Không có cụm: 0.
 """
 import json
 import sys
@@ -59,7 +65,16 @@ def evaluate(cells, run):
         "silhouette": sil,
         "davies_bouldin": db,
         "spatial_fragments": fragments([tuple(c) for c in cells], labels.tolist()),
+        "within_cluster_sd": within_cluster_sd(x[mask], labels[mask]),
+        "largest_cluster_ratio": float(np.bincount(labels[mask]).max() / len(labels)) if k else 0.0,
     }
+
+
+def within_cluster_sd(x, labels):
+    if len(labels) == 0:
+        return None
+    ss = sum(float(((x[labels == k] - x[labels == k].mean(axis=0)) ** 2).sum()) for k in np.unique(labels))
+    return float(np.sqrt(ss / len(labels)))
 
 
 def main(path):

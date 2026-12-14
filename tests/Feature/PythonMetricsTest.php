@@ -25,6 +25,9 @@ class PythonMetricsTest extends TestCase
         $this->assertEqualsWithDelta(0.97318, $r['silhouette'], 1e-4);
         $this->assertEqualsWithDelta(0.03083, $r['davies_bouldin'], 1e-4);
         $this->assertEqualsWithDelta(1.0, $r['spatial_fragments'], 1e-12);
+        // mỗi cụm 3 ô lệch tâm (1/30, 1/30): tổng bình phương 2 × 0,04/3 trên 6 ô → sqrt(0,04/9) = 1/15
+        $this->assertEqualsWithDelta(1 / 15, $r['within_cluster_sd'], 1e-9);
+        $this->assertEqualsWithDelta(0.5, $r['largest_cluster_ratio'], 1e-12);
     }
 
     public function test_single_cluster_split_in_two_pieces_has_no_silhouette(): void
@@ -37,8 +40,12 @@ class PythonMetricsTest extends TestCase
         $this->assertNull($r[1]['silhouette']);
         $this->assertNull($r[1]['davies_bouldin']);
         $this->assertEqualsWithDelta(2.0, $r[1]['spatial_fragments'], 1e-12);
+        $this->assertEqualsWithDelta(0.0, $r[1]['within_cluster_sd'], 1e-12);
+        $this->assertEqualsWithDelta(2 / 6, $r[1]['largest_cluster_ratio'], 1e-12, 'mẫu số gồm cả ô nhiễu');
         $this->assertSame(0, $r[2]['n_clusters']);
         $this->assertEqualsWithDelta(1.0, $r[2]['noise_ratio'], 1e-12);
+        $this->assertNull($r[2]['within_cluster_sd']);
+        $this->assertEqualsWithDelta(0.0, $r[2]['largest_cluster_ratio'], 1e-12);
     }
 
     public function test_python_failure_is_reported(): void

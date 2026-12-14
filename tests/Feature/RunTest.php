@@ -88,6 +88,34 @@ class RunTest extends TestCase
         }
     }
 
+    public function test_network_run_with_delta_stores_delta_and_quality_metrics(): void
+    {
+        $this->actingAsRole('researcher');
+
+        $id = $this->postJson('/api/v1/runs', $this->params(['method' => 'network', 'network_id' => $this->networkId, 'delta' => 0.4]))->assertStatus(202)->json('id');
+
+        $run = $this->getJson("/api/v1/runs/{$id}")->assertJsonPath('status', 'done')->assertJsonPath('delta', 0.4)->json();
+        $this->assertNotNull($run['largest_cluster_ratio']);
+        $this->assertSame(8, DB::table('cluster_labels')->where('run_id', $id)->count());
+        // Δ chỉ có nghĩa với F4.5: gửi kèm baseline thì lưu NULL
+        $base = $this->postJson('/api/v1/runs', $this->params(['delta' => 0.4]))->json('id');
+        $this->assertNull(ClusteringRun::find($base)->delta);
+    }
+
+    public function test_delta_is_part_of_reuse_matching_and_validated(): void
+    {
+        $this->actingAsRole('researcher');
+        $net = $this->params(['method' => 'network', 'network_id' => $this->networkId]);
+        $plain = $this->postJson('/api/v1/runs', $net)->json('id');
+        $withDelta = $this->postJson('/api/v1/runs', [...$net, 'delta' => 0.4])->assertStatus(202)->json('id');
+
+        $this->assertNotSame($plain, $withDelta);
+        $this->postJson('/api/v1/runs', $net)->assertOk()->assertJsonPath('id', $plain);
+        $this->postJson('/api/v1/runs', [...$net, 'delta' => 0.4])->assertOk()->assertJsonPath('id', $withDelta);
+        $this->postJson('/api/v1/runs', [...$net, 'delta' => 0])->assertStatus(422)->assertJsonValidationErrors('delta');
+        $this->postJson('/api/v1/runs', [...$net, 'delta' => -1])->assertStatus(422)->assertJsonValidationErrors('delta');
+    }
+
     public function test_validation_rules_f41(): void
     {
         $this->actingAsRole('researcher');
