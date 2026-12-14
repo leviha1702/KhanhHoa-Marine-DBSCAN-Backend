@@ -10,8 +10,10 @@ use App\Models\DatasetVersion;
 use App\Models\Region;
 use App\Services\Audit\AuditLogger;
 use App\Services\Import\CsvImporter;
+use App\Services\Import\NetcdfConverter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -29,19 +31,46 @@ class DatasetVersionController extends Controller
         return response()->json(DatasetVersionResource::collection($region->datasetVersions()->orderByDesc('id')->get()));
     }
 
-    #[OA\Post(path: '/api/v1/regions/{id}/dataset-versions/preview', summary: 'Bước 1: tải CSV lên, kiểm cột, xem 20 dòng đầu và thống kê', tags: ['Vùng và dữ liệu'], security: [['bearerAuth' => []]],
-        description: 'Cột bắt buộc: time,row,col,latitude,longitude,thetao,so,uo,vo. CSV ≤ 50 MB. Tệp gốc lưu MinIO raw/{region}/{sha256}.csv.',
+    #[OA\Post(path: '/api/v1/regions/{id}/dataset-versions/preview', summary: 'Bước 1: tải CSV hoặc NetCDF (.nc, F2.2) lên, kiểm cột, xem 20 dòng đầu và thống kê', tags: ['Vùng và dữ liệu'], security: [['bearerAuth' => []]],
+        description: 'Cột bắt buộc: time,row,col,latitude,longitude,thetao,so,uo,vo. Tệp ≤ 50 MB. Tệp .nc (GLORYS12V1, biến thetao, so, uo, vo) được chuyển sang CSV bằng python/to_csv.py, trả thêm source. CSV lưu MinIO raw/{region}/{sha256}.csv, .nc gốc lưu cạnh với đuôi .nc.',
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
         requestBody: new OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'multipart/form-data', schema: new OA\Schema(required: ['file'], properties: [
             new OA\Property(property: 'file', type: 'string', format: 'binary'),
         ]))),
         responses: [new OA\Response(response: 200, description: 'Xem trước: upload_id, rows, total_rows, valid_rows, skipped_rows, errors, warnings, existing_version'),
             new OA\Response(response: 422, description: 'Không phải CSV, quá 50 MB hoặc thiếu cột')])]
-    public function preview(Request $request, Region $region, CsvImporter $importer): JsonResponse
+    public function preview(Request $request, Region $region, CsvImporter $importer, NetcdfConverter $converter): JsonResponse
     {
-        $request->validate(['file' => ['required', 'file', 'max:51200', 'mimes:csv,txt', 'mimetypes:text/csv,text/plain,application/csv,application/vnd.ms-excel']],
-            ['file.max' => 'Tệp vượt quá 50 MB.', 'file.mimes' => 'Chỉ nhận tệp CSV.', 'file.mimetypes' => 'Chỉ nhận tệp CSV.']);
-        $preview = $importer->preview($request->file('file'), $region);
+        $upload = $request->file('file');
+        $isNc = $upload instanceof UploadedFile && strtolower($upload->getClientOriginalExtension()) === 'nc';
+        if (! $isNc) {
+            $request->validate(['file' => ['required', 'file', 'max:51200', 'mimes:csv,txt', 'mimetypes:text/csv,text/plain,application/csv,application/vnd.ms-excel']],
+                ['file.max' => 'Tệp vượt quá 50 MB.', 'file.mimes' => 'Chỉ nhận tệp CSV hoặc NetCDF (.nc).', 'file.mimetypes' => 'Chỉ nhận tệp CSV hoặc NetCDF (.nc).']);
+            $preview = $importer->preview($upload, $region);
+        } else {
+            // F2.2: NetCDF → CSV (Python), rồi đi đúng đường xem trước CSV; tệp .nc gốc lưu cạnh CSV trên MinIO.
+            $request->validate(['file' => ['required', 'file', 'max:51200']], ['file.max' => 'Tệp vượt quá 50 MB.']);
+            if (! NetcdfConverter::isNetcdf($upload->getRealPath())) {
+                return response()->json(['message' => 'Tệp .nc không đúng định dạng NetCDF.', 'errors' => ['file' => ['Tệp .nc không đúng định dạng NetCDF.']]], 422);
+            }
+            $conv = $converter->convert($upload, $region);
+            if (isset($conv['error'])) {
+                return response()->json(['message' => $conv['error'], 'errors' => ['file' => [$conv['error']]]], 422);
+            }
+            try {
+                $csv = new UploadedFile($conv['csv'], pathinfo($upload->getClientOriginalName(), PATHINFO_FILENAME).'.csv', 'text/csv', null, true);
+                $preview = $importer->preview($csv, $region);
+            } finally {
+                @unlink($conv['csv']);
+            }
+            if (! isset($preview['error'])) {
+                $ncPath = "raw/{$region->id}/{$preview['upload_id']}.nc";
+                if (! Storage::disk('s3')->exists($ncPath)) {
+                    Storage::disk('s3')->putFileAs("raw/{$region->id}", $upload, "{$preview['upload_id']}.nc");
+                }
+                $preview['source'] = ['format' => 'netcdf', 'file_name' => $upload->getClientOriginalName(), ...$conv['summary']];
+            }
+        }
         if (isset($preview['error'])) {
             return response()->json(['message' => $preview['error'], 'errors' => ['file' => [$preview['error']]]], 422);
         }
@@ -181,7 +210,8 @@ class DatasetVersionController extends Controller
         $datasetVersion->delete();
         Cache::forget(DatasetVersion::importKey($datasetVersion->id));
         if (! DatasetVersion::where('file_path', $path)->exists()) {
-            Storage::disk('s3')->delete($path);
+            // Xóa cả tệp .nc gốc (F2.2) nằm cạnh CSV nếu có.
+            Storage::disk('s3')->delete([$path, preg_replace('/\.csv$/', '.nc', $path)]);
         }
         AuditLogger::log($request->user()->id, 'dataset.delete', 'dataset_version', $datasetVersion->id);
 
