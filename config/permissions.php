@@ -22,4 +22,5 @@ return [
     'stability.read' => ['researcher'],    // F5.4
     'reports.write' => ['researcher'],     // F5.5
     'feedbacks.manage' => ['admin'],       // F1.9 (gửi phản hồi F1.8 không cần đăng nhập)
+    'queues.read' => ['admin'],            // N6 theo dõi hàng đợi
 ];

@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\V1\NetworkController;
 use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\PublicationController;
 use App\Http\Controllers\Api\V1\PublicController;
+use App\Http\Controllers\Api\V1\QueueController;
 use App\Http\Controllers\Api\V1\RegionController;
 use App\Http\Controllers\Api\V1\ReportController;
 use App\Http\Controllers\Api\V1\RunController;
@@ -130,6 +131,9 @@ Route::prefix('v1')->group(function () {
             Route::patch('feedbacks/{feedback}', [FeedbackController::class, 'update'])->whereNumber('feedback');
             Route::get('feedbacks/{feedback}/images/{n}', [FeedbackController::class, 'image'])->whereNumber(['feedback', 'n']);
         });
+
+        // N6 theo dõi hàng đợi
+        Route::get('queues', [QueueController::class, 'index'])->middleware('can:queues.read');
 
         Route::middleware('can:notifications.read')->group(function () {
             Route::get('notifications', [NotificationController::class, 'index']);

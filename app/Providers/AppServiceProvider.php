@@ -3,9 +3,12 @@
 namespace App\Providers;
 
 use App\Models\User;
+use App\Services\Queue\QueueMonitor;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
@@ -26,6 +29,9 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('login', fn (Request $request) => Limit::perMinute(30)->by($request->ip()));
         // F1.8: tối đa 5 phản hồi mỗi giờ từ một địa chỉ IP.
         RateLimiter::for('feedback', fn (Request $request) => Limit::perHour(5)->by($request->ip()));
+        // N6: ghi thời gian chờ của job khi worker bắt đầu chạy.
+        Queue::before(fn (JobProcessing $event) => $this->app->make(QueueMonitor::class)->recordStart($event));
+
         RateLimiter::for('api', fn (Request $request) => Limit::perMinute(600)->by($request->user()?->id ?: $request->ip()));
     }
 }
