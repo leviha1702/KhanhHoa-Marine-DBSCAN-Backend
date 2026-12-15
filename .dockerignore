@@ -1,0 +1,18 @@
+# Không đưa vào image Prod: bí mật, phụ thuộc cài lại trong image, tệp sinh ra khi chạy, test.
+.env
+.env.*
+!.env.example
+.git
+vendor
+node_modules
+storage/logs/*
+storage/framework/cache/*
+storage/framework/sessions/*
+storage/framework/views/*
+storage/framework/testing
+storage/api-docs
+bootstrap/cache/*.php
+tests
+.phpunit.result.cache
+.phpunit.cache
+python/__pycache__

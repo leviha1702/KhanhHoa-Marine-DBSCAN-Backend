@@ -13,9 +13,16 @@ WORKDIR /var/www/html
 FROM base AS dev
 ENV COMPOSER_ALLOW_SUPERUSER=1
 
-# Stage prod: đóng gói mã nguồn, chỉ phụ thuộc production.
+# Stage prod: đóng gói mã nguồn, chỉ phụ thuộc production (.dockerignore bỏ .env, vendor, tests).
+# N4: opcache không kiểm lại tệp, cache cấu hình/route/event khi container khởi động (docker/prod/entrypoint.sh).
 FROM base AS prod
+ENV APP_ENV=production APP_DEBUG=false LOG_CHANNEL=stderr
+COPY docker/prod/php.ini /usr/local/etc/php/conf.d/zz-khdb-prod.ini
+COPY docker/prod/www.conf /usr/local/etc/php-fpm.d/zz-khdb-pool.conf
 COPY . .
-RUN composer install --no-dev --optimize-autoloader --no-interaction \
+RUN composer install --no-dev --optimize-autoloader --classmap-authoritative --no-interaction \
+    && mkdir -p storage/framework/cache storage/framework/sessions storage/framework/views storage/logs bootstrap/cache \
     && chown -R www-data:www-data storage bootstrap/cache
 USER www-data
+ENTRYPOINT ["/bin/sh", "/var/www/html/docker/prod/entrypoint.sh"]
+CMD ["php-fpm"]
