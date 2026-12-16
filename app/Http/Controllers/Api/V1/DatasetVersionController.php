@@ -53,30 +53,12 @@ class DatasetVersionController extends Controller
             if (! NetcdfConverter::isNetcdf($upload->getRealPath())) {
                 return response()->json(['message' => 'Tệp .nc không đúng định dạng NetCDF.', 'errors' => ['file' => ['Tệp .nc không đúng định dạng NetCDF.']]], 422);
             }
-            $conv = $converter->convert($upload, $region);
-            if (isset($conv['error'])) {
-                return response()->json(['message' => $conv['error'], 'errors' => ['file' => [$conv['error']]]], 422);
-            }
-            try {
-                $csv = new UploadedFile($conv['csv'], pathinfo($upload->getClientOriginalName(), PATHINFO_FILENAME).'.csv', 'text/csv', null, true);
-                $preview = $importer->preview($csv, $region);
-            } finally {
-                @unlink($conv['csv']);
-            }
-            if (! isset($preview['error'])) {
-                $ncPath = "raw/{$region->id}/{$preview['upload_id']}.nc";
-                if (! Storage::disk('s3')->exists($ncPath)) {
-                    Storage::disk('s3')->putFileAs("raw/{$region->id}", $upload, "{$preview['upload_id']}.nc");
-                }
-                $preview['source'] = ['format' => 'netcdf', 'file_name' => $upload->getClientOriginalName(), ...$conv['summary']];
-            }
+            $preview = $converter->preview($upload->getRealPath(), $upload->getClientOriginalName(), $region, $importer);
         }
         if (isset($preview['error'])) {
             return response()->json(['message' => $preview['error'], 'errors' => ['file' => [$preview['error']]]], 422);
         }
-        Cache::put("upload:{$region->id}:{$preview['upload_id']}", [
-            'period_from' => $preview['period_from'], 'period_to' => $preview['period_to'], 'file_name' => $preview['file_name'],
-        ], now()->addDay());
+        CsvImporter::rememberUpload($region, $preview);
 
         return response()->json($preview);
     }

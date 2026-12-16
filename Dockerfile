@@ -5,6 +5,13 @@ RUN install-php-extensions pdo_mysql redis zip bcmath intl pcntl opcache
 # Python phụ trợ: chỉ số F5.1 (python/metrics.py), đọc NetCDF4 F2.2 (python/to_csv.py, h5py). Gói Alpine, không cần trình biên dịch.
 # Gói h5py của Alpine báo lệch phiên bản HDF5 khi nạp; to_csv.py đặt HDF5_DISABLE_VERSION_CHECK=2 (đọc vẫn đúng, đã đối chiếu CSV gốc).
 RUN apk add --no-cache python3 py3-numpy py3-scikit-learn py3-h5py
+# F2.2 tải trực tiếp: Copernicus Marine Toolbox trong venv riêng (/opt/copernicus), dùng chung numpy/xarray/pyarrow/pydantic/boto3 của Alpine.
+# numcodecs cần trình biên dịch C: cài build-base tạm rồi gỡ trong cùng lớp.
+RUN apk add --no-cache py3-xarray py3-pyarrow py3-pydantic py3-boto3 \
+    && apk add --no-cache --virtual .cm-build build-base python3-dev \
+    && python3 -m venv --system-site-packages /opt/copernicus \
+    && /opt/copernicus/bin/pip install --no-cache-dir copernicusmarine==2.5.2 \
+    && apk del .cm-build
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 COPY docker/php.ini /usr/local/etc/php/conf.d/zz-khdb.ini
 WORKDIR /var/www/html

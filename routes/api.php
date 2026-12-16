@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\V1\AuditLogController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\BatchController;
 use App\Http\Controllers\Api\V1\ComparisonController;
+use App\Http\Controllers\Api\V1\CopernicusDownloadController;
 use App\Http\Controllers\Api\V1\DatasetVersionController;
 use App\Http\Controllers\Api\V1\FeedbackController;
 use App\Http\Controllers\Api\V1\DataStatsController;
@@ -70,6 +71,10 @@ Route::prefix('v1')->group(function () {
         Route::get('regions/{region}/dataset-versions', [DatasetVersionController::class, 'index'])->middleware('can:datasets.read');
         Route::post('regions/{region}/dataset-versions/preview', [DatasetVersionController::class, 'preview'])->middleware(['can:datasets.write', 'throttle:20,1']);
         Route::post('regions/{region}/dataset-versions', [DatasetVersionController::class, 'store'])->middleware('can:datasets.write');
+        // F2.2 tải trực tiếp từ Copernicus Marine
+        Route::get('regions/{region}/downloads', [CopernicusDownloadController::class, 'index'])->middleware('can:datasets.write');
+        Route::post('regions/{region}/downloads', [CopernicusDownloadController::class, 'store'])->middleware(['can:datasets.write', 'throttle:10,1']);
+        Route::get('regions/{region}/downloads/{download}', [CopernicusDownloadController::class, 'show'])->middleware('can:datasets.write')->whereUuid('download');
         Route::get('dataset-versions/{datasetVersion}', [DatasetVersionController::class, 'show'])->middleware('can:datasets.read');
         Route::patch('dataset-versions/{datasetVersion}', [DatasetVersionController::class, 'update'])->middleware('can:datasets.write');
         Route::delete('dataset-versions/{datasetVersion}', [DatasetVersionController::class, 'destroy'])->middleware('can:datasets.write');

@@ -25,6 +25,14 @@ class CsvImporter
         return "raw/{$regionId}/{$sha256}.csv";
     }
 
+    /** Giữ thông tin phiên xem trước 1 ngày để bước xác nhận nhập (POST dataset-versions) dùng upload_id. */
+    public static function rememberUpload(Region $region, array $preview): void
+    {
+        Cache::put("upload:{$region->id}:{$preview['upload_id']}", [
+            'period_from' => $preview['period_from'], 'period_to' => $preview['period_to'], 'file_name' => $preview['file_name'],
+        ], now()->addDay());
+    }
+
     /**
      * Kiểm tra tệp, lưu bản gốc lên MinIO, trả bản xem trước 20 dòng đầu và thống kê.
      *

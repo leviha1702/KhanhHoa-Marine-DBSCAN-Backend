@@ -4,12 +4,14 @@ namespace App\Services\Import;
 
 use App\Models\Cell;
 use App\Models\Region;
+use Illuminate\Http\File;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Facades\Storage;
 
 /**
- * F2.2 (phần đọc tệp, chưa có tài khoản Copernicus): chuyển NetCDF GLORYS12V1 sang CSV nhập F2.3 bằng python/to_csv.py.
+ * F2.2: chuyển NetCDF GLORYS12V1 (tải lên hoặc tải trực tiếp từ Copernicus Marine) sang CSV nhập F2.3 bằng python/to_csv.py.
  * Hàng/cột neo theo một ô đã có của vùng để cùng ô biển luôn cùng (row, col); vùng chưa có ô thì neo góc tây nam của tệp.
  */
 class NetcdfConverter
@@ -25,10 +27,10 @@ class NetcdfConverter
     }
 
     /** @return array{csv: string, summary: array<string, mixed>}|array{error: string} */
-    public function convert(UploadedFile $nc, Region $region): array
+    public function convert(string $ncPath, Region $region): array
     {
         $csv = tempnam(sys_get_temp_dir(), 'khdb-nc-');
-        $args = [config('khdb.python_bin'), base_path('python/to_csv.py'), $nc->getRealPath(), $csv];
+        $args = [config('khdb.python_bin'), base_path('python/to_csv.py'), $ncPath, $csv];
         $anchor = Cell::where('region_id', $region->id)->orderBy('row')->orderBy('col')->first(['row', 'col', 'latitude', 'longitude']);
         if ($anchor) {
             array_push($args, '--anchor-lat', (string) $anchor->latitude, '--anchor-lon', (string) $anchor->longitude,
@@ -45,5 +47,34 @@ class NetcdfConverter
         }
 
         return ['csv' => $csv, 'summary' => $out];
+    }
+
+    /**
+     * NetCDF → CSV → xem trước F2.3 (CsvImporter); tệp .nc gốc lưu cạnh CSV trên MinIO (raw/{region}/{upload_id}.nc).
+     *
+     * @return array<string, mixed> bản xem trước có thêm source, hoặc ['error' => ...]
+     */
+    public function preview(string $ncPath, string $fileName, Region $region, CsvImporter $importer, array $sourceExtra = []): array
+    {
+        $conv = $this->convert($ncPath, $region);
+        if (isset($conv['error'])) {
+            return $conv;
+        }
+        try {
+            $csv = new UploadedFile($conv['csv'], pathinfo($fileName, PATHINFO_FILENAME).'.csv', 'text/csv', null, true);
+            $preview = $importer->preview($csv, $region);
+        } finally {
+            @unlink($conv['csv']);
+        }
+        if (isset($preview['error'])) {
+            return $preview;
+        }
+        $nc = "raw/{$region->id}/{$preview['upload_id']}.nc";
+        if (! Storage::disk('s3')->exists($nc)) {
+            Storage::disk('s3')->putFileAs("raw/{$region->id}", new File($ncPath), "{$preview['upload_id']}.nc");
+        }
+        $preview['source'] = ['format' => 'netcdf', 'file_name' => $fileName, ...$conv['summary'], ...$sourceExtra];
+
+        return $preview;
     }
 }
