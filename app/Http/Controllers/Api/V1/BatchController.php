@@ -47,6 +47,8 @@ class BatchController extends Controller
             new OA\Property(property: 'w_x_network', type: 'number', default: 0, description: 'Trọng số khoảng cách cho DBSCAN cải tiến (F4.5)'),
             new OA\Property(property: 'network_id', type: 'integer', description: 'Cho network, network_adaptive; bỏ trống = mạng lưới mới nhất sẵn sàng của vùng'),
             new OA\Property(property: 'delta', type: 'number', nullable: true, description: 'F4.5: ngưỡng đồng nhất cụm Δ; bỏ trống = không dùng'),
+            new OA\Property(property: 'eps_by_method', type: 'object', nullable: true, example: ['baseline' => 0.3, 'spatial' => 0.42, 'network' => 0.59],
+                description: 'N8 so sánh công bằng: ε riêng cho từng thuật toán của lô (thường lấy ε gợi ý k-distance của từng thuật toán); thuật toán không có trong đây dùng eps'),
         ])),
         responses: [new OA\Response(response: 202, description: 'Đã tạo lô'), new OA\Response(response: 409, description: 'Đang có lô chạy'), new OA\Response(response: 422, description: 'Tham số sai')])]
     public function store(Request $request): JsonResponse
@@ -59,8 +61,14 @@ class BatchController extends Controller
             'w_t' => ['nullable', 'numeric', 'between:0,100'], 'w_s' => ['nullable', 'numeric', 'between:0,100'], 'w_x' => ['nullable', 'numeric', 'between:0,100'],
             'w_x_network' => ['nullable', 'numeric', 'between:0,100'], 'network_id' => ['nullable', 'integer'],
             'delta' => ['nullable', 'numeric', 'gt:0', 'max:100'],
+            'eps_by_method' => ['nullable', 'array'], 'eps_by_method.*' => ['numeric', 'gt:0', 'max:100'],
         ], ['methods.required' => 'Chọn ít nhất một thuật toán.', 'methods.min' => 'Chọn ít nhất một thuật toán.', 'eps.gt' => 'ε phải lớn hơn 0.', 'min_pts.between' => 'MinPts là số nguyên từ 2.',
-            'delta.gt' => 'Δ phải lớn hơn 0 (bỏ trống nếu không dùng).']);
+            'delta.gt' => 'Δ phải lớn hơn 0 (bỏ trống nếu không dùng).', 'eps_by_method.*.gt' => 'ε phải lớn hơn 0.']);
+        // N8: ε riêng theo thuật toán, chỉ nhận khóa là thuật toán đã chọn.
+        $epsBy = array_map('floatval', $d['eps_by_method'] ?? []);
+        if ($extra = array_diff(array_keys($epsBy), $d['methods'])) {
+            return $this->invalid('eps_by_method', 'ε riêng chỉ đặt cho thuật toán đã chọn (thừa: '.implode(', ', $extra).').');
+        }
         $delta = isset($d['delta']) ? (float) $d['delta'] : null;
         $user = $request->user();
         if (RunBatch::where('user_id', $user->id)->whereIn('status', ['queued', 'running'])->exists()) {
@@ -103,7 +111,7 @@ class BatchController extends Controller
         foreach ($months as $month) {
             foreach ($d['methods'] as $method) {
                 $wX = in_array($method, ClusteringRun::NETWORK_METHODS, true) ? $wXNetwork : $wXSpatial;
-                $params = RunParams::make($version->id, $method, $month, (float) $d['eps'], (int) $d['min_pts'], $wT, $wS, $wX, $networkId, $delta);
+                $params = RunParams::make($version->id, $method, $month, $epsBy[$method] ?? (float) $d['eps'], (int) $d['min_pts'], $wT, $wS, $wX, $networkId, $delta);
                 if ($run = RunParams::reusable($params)) {
                     $reused[] = $run->id;
 
@@ -116,7 +124,8 @@ class BatchController extends Controller
         $meta = [
             'dataset_version_id' => $version->id, 'region_id' => $version->region_id, 'methods' => array_values($d['methods']),
             'month_from' => $months[0], 'month_to' => end($months), 'network_id' => $networkId,
-            'params' => ['eps' => (float) $d['eps'], 'min_pts' => (int) $d['min_pts'], 'w_t' => $wT, 'w_s' => $wS, 'w_x' => $wXSpatial, 'w_x_network' => $wXNetwork, 'delta' => $delta],
+            'params' => ['eps' => (float) $d['eps'], 'min_pts' => (int) $d['min_pts'], 'w_t' => $wT, 'w_s' => $wS, 'w_x' => $wXSpatial, 'w_x_network' => $wXNetwork, 'delta' => $delta,
+                'eps_by_method' => $epsBy ? array_combine($d['methods'], array_map(fn ($m) => $epsBy[$m] ?? (float) $d['eps'], $d['methods'])) : null],
             'reused_run_ids' => $reused,
         ];
         Cache::forever(RunBatch::metaKey($batch->id), $meta);

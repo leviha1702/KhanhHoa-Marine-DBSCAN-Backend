@@ -116,6 +116,23 @@ class BatchTest extends TestCase
         $this->postJson('/api/v1/batches', $this->body())->assertStatus(202);
     }
 
+    public function test_eps_by_method_gives_each_algorithm_its_own_eps(): void
+    {
+        $this->actingAsRole('researcher');
+        $b = $this->postJson('/api/v1/batches', $this->body(['methods' => ['baseline', 'spatial', 'network'], 'month_from' => '2023-07',
+            'eps' => 0.8, 'eps_by_method' => ['baseline' => 0.5, 'network' => 1.2]]))->assertStatus(202)->json();
+
+        $eps = ClusteringRun::where('batch_id', $b['id'])->pluck('eps', 'method')->map(fn ($e) => (float) $e)->all();
+        $this->assertEquals(['baseline' => 0.5, 'spatial' => 0.8, 'network' => 1.2], $eps, 'thuật toán không đặt riêng dùng eps chung');
+        $this->getJson("/api/v1/batches/{$b['id']}")->assertJsonPath('params.eps_by_method', ['baseline' => 0.5, 'spatial' => 0.8, 'network' => 1.2]);
+        $this->getJson("/api/v1/comparison?dataset_version={$this->versionId}&batch_id={$b['id']}")->assertOk()
+            ->assertJsonPath('batch.params.eps_by_method.network', 1.2)->assertJsonCount(3, 'rows');
+
+        // Lô thường không có eps_by_method.
+        $b2 = $this->postJson('/api/v1/batches', $this->body(['methods' => ['baseline'], 'month_from' => '2023-07']))->assertStatus(202)->json();
+        $this->assertNull($b2['params']['eps_by_method']);
+    }
+
     public function test_validation(): void
     {
         $this->actingAsRole('researcher');
@@ -126,6 +143,8 @@ class BatchTest extends TestCase
         $this->postJson('/api/v1/batches', $this->body(['month_from' => '2021-01', 'month_to' => '2021-12']))->assertStatus(422)->assertJsonValidationErrors('month_from');
         $this->postJson('/api/v1/batches', $this->body(['network_id' => 999999]))->assertStatus(422)->assertJsonValidationErrors('network_id');
         $this->postJson('/api/v1/batches', $this->body(['eps' => 0]))->assertStatus(422)->assertJsonValidationErrors('eps');
+        $this->postJson('/api/v1/batches', $this->body(['eps_by_method' => ['baseline' => 0]]))->assertStatus(422)->assertJsonValidationErrors('eps_by_method.baseline');
+        $this->postJson('/api/v1/batches', $this->body(['eps_by_method' => ['spatial' => 0.4]]))->assertStatus(422)->assertJsonValidationErrors('eps_by_method');
         $this->assertSame(0, RunBatch::count());
     }
 
