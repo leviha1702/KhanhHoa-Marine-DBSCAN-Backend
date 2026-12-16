@@ -10,8 +10,9 @@
   Hai chỉ số này chỉ đo trên (zT, zS) nên thiên về phương pháp không ràng buộc không gian: hai vùng nước giống nhau nhưng
   nằm xa nhau bị tách thành 2 cụm thì bị trừ điểm. Đọc kèm các chỉ số dưới (tiêu chí chốt 2026-12-14).
 - features là (zT, zS) chung cho cả 3 phương pháp để chỉ số so sánh được với nhau (F5.2).
-- spatial_fragments: số mảnh liên thông trung bình của mỗi cụm trên lưới ô biển kề 4 hướng (1 = liền khối);
-  0 khi không có cụm nào.
+- spatial_fragments: số mảnh liên thông trung bình của mỗi cụm trên lưới ô biển kề 8 hướng (1 = liền khối);
+  0 khi không có cụm nào. Kề chéo theo đúng quy tắc cạnh chéo của mạng lưới (F3.2, NetworkBuilder): không tính khi
+  cả hai ô bên cạnh đều là đất liền. Đổi từ 4 hướng ngày 2026-12-16: 4 hướng đếm cụm nối qua góc thành nhiều mảnh.
 - within_cluster_sd: độ lệch chuẩn trong cụm = sqrt(tổng bình phương khoảng cách từ ô tới tâm cụm của nó / số ô không nhiễu),
   đơn vị z; thấp hơn = cụm đồng nhất hơn về T, S. Một cụm phủ cả vùng cho giá trị gần sqrt(2). Không có cụm: null.
 - largest_cluster_ratio: số ô của cụm lớn nhất / tổng số ô (kể cả nhiễu); gần 1 = gần như cả vùng là một cụm. Không có cụm: 0.
@@ -21,6 +22,9 @@ import sys
 
 import numpy as np
 from sklearn.metrics import davies_bouldin_score, silhouette_score
+
+
+NEIGHBORS_8 = ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))
 
 
 def fragments(cells, labels):
@@ -40,11 +44,14 @@ def fragments(cells, labels):
             seen.add(s)
             while stack:
                 r, c = cells[stack.pop()]
-                for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                for dr, dc in NEIGHBORS_8:
                     j = index.get((r + dr, c + dc))
-                    if j is not None and j in members and j not in seen:
-                        seen.add(j)
-                        stack.append(j)
+                    if j is None or j not in members or j in seen:
+                        continue
+                    if dr and dc and (r + dr, c) not in index and (r, c + dc) not in index:
+                        continue  # chéo vắt qua mũi đất
+                    seen.add(j)
+                    stack.append(j)
         counts.append(parts)
     return float(np.mean(counts))
 

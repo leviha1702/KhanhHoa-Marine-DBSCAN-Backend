@@ -48,6 +48,19 @@ class PythonMetricsTest extends TestCase
         $this->assertEqualsWithDelta(0.0, $r[2]['largest_cluster_ratio'], 1e-12);
     }
 
+    public function test_fragments_use_8_neighbours_like_network_diagonals(): void
+    {
+        $r = (new PythonMetricsClient)->evaluate(self::CELLS, [
+            // (0,1) và (1,0) chỉ chạm góc; ô bên cạnh (0,0) là biển → 1 mảnh (4 hướng sẽ ra 2)
+            ['run_id' => 1, 'features' => array_fill(0, 6, [0, 0]), 'labels' => [-1, 0, -1, -1, 0, -1]],
+            // (0,0) và (1,1) chạm góc, cả (0,1) và (1,0) là đất liền → không nối vắt qua mũi đất, 2 mảnh
+            ['run_id' => 2, 'cells' => [[0, 0], [1, 1]], 'features' => [[0, 0], [0, 0]], 'labels' => [0, 0]],
+        ]);
+
+        $this->assertEqualsWithDelta(1.0, $r[1]['spatial_fragments'], 1e-12);
+        $this->assertEqualsWithDelta(2.0, $r[2]['spatial_fragments'], 1e-12);
+    }
+
     public function test_python_failure_is_reported(): void
     {
         Process::fake(['*' => Process::result(errorOutput: 'Traceback: boom', exitCode: 1)]);

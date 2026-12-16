@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Jobs\RunDbscanJob;
 use App\Models\ClusteringRun;
 use App\Services\Dbscan\DbscanService;
+use App\Services\Publication\PublishService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -51,6 +52,30 @@ class RunTest extends TestCase
         $this->assertNotNull($run['spatial_fragments']);
         $this->assertSame(8, DB::table('cluster_labels')->where('run_id', $id)->count(), '8 ô biển, ô đất liền (1,1) không có nhãn');
         $this->assertDatabaseHas('audit_logs', ['action' => 'run.create', 'target_id' => $id]);
+    }
+
+    public function test_recompute_metrics_command_restores_metrics_from_stored_labels(): void
+    {
+        $this->actingAsRole('researcher');
+        $id = $this->postJson('/api/v1/runs', $this->params())->json('id');
+        $run = ClusteringRun::findOrFail($id);
+        $original = $run->only(ClusteringRun::METRIC_COLUMNS);
+        $labels = DB::table('cluster_labels')->where('run_id', $id)->orderBy('cell_id')->pluck('label')->all();
+        $run->update(['spatial_fragments' => 99, 'within_cluster_sd' => null, 'is_published' => true]);
+        $region = $run->datasetVersion->region_id;
+        $cacheVersion = PublishService::cacheVersion($region);
+
+        $this->artisan('khdb:recompute-metrics', ['--dry-run' => true])->expectsOutputToContain('cần tính lại: 1')->assertSuccessful();
+        $this->assertSame(99.0, $run->fresh()->spatial_fragments, '--dry-run không ghi');
+
+        $this->artisan('khdb:recompute-metrics')->expectsOutputToContain('Đã cập nhật 1/1')->assertSuccessful();
+
+        $fresh = $run->fresh();
+        foreach ($original as $col => $value) {
+            $this->assertEqualsWithDelta($value, $fresh->{$col}, 1e-12, $col);
+        }
+        $this->assertSame($labels, DB::table('cluster_labels')->where('run_id', $id)->orderBy('cell_id')->pluck('label')->all(), 'không đổi nhãn');
+        $this->assertSame($cacheVersion + 1, PublishService::cacheVersion($region), 'lần chạy đang công bố → làm mới cache công khai');
     }
 
     public function test_labels_follow_public_grid_order_and_summaries_add_up(): void
