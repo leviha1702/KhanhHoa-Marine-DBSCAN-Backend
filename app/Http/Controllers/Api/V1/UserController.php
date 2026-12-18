@@ -14,21 +14,21 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 use OpenApi\Attributes as OA;
 
-/** F1.4 quản lý tài khoản, F1.5 phân quyền. Không xóa cứng tài khoản (giữ lịch sử lần chạy). */
+/** F1.4 quản lý tài khoản, F1.5 phân quyền. Không xóa cứng: xóa mềm (deleted_at) để giữ người thực hiện của lần chạy, nhật ký. */
 class UserController extends Controller
 {
     #[OA\Get(path: '/api/v1/users', summary: 'Danh sách tài khoản (tìm theo tên, email; lọc vai trò, trạng thái)', tags: ['Tài khoản'], security: [['bearerAuth' => []]],
         parameters: [
             new OA\Parameter(name: 'search', in: 'query', schema: new OA\Schema(type: 'string')),
             new OA\Parameter(name: 'role', in: 'query', schema: new OA\Schema(type: 'string', enum: ['viewer', 'researcher', 'admin'])),
-            new OA\Parameter(name: 'status', in: 'query', schema: new OA\Schema(type: 'string', enum: ['active', 'locked'])),
+            new OA\Parameter(name: 'status', in: 'query', description: 'deleted: chỉ tài khoản đã xóa mềm', schema: new OA\Schema(type: 'string', enum: ['active', 'locked', 'deleted'])),
             new OA\Parameter(name: 'page', in: 'query', schema: new OA\Schema(type: 'integer')),
             new OA\Parameter(name: 'per_page', in: 'query', schema: new OA\Schema(type: 'integer')),
         ],
         responses: [new OA\Response(response: 200, description: 'Trang {data,total,page,per_page}'), new OA\Response(response: 403, description: 'Không phải admin')])]
     public function index(Request $request): JsonResponse
     {
-        $q = User::query()->orderBy('id');
+        $q = ($request->query('status') === 'deleted' ? User::onlyTrashed() : User::query())->orderBy('id');
         if ($s = trim((string) $request->query('search'))) {
             $q->where(fn ($w) => $w->where('name', 'like', "%{$s}%")->orWhere('email', 'like', '%'.mb_strtolower($s).'%'));
         }
@@ -66,7 +66,7 @@ class UserController extends Controller
             'email' => ['required', 'email', 'max:191', Rule::unique('users', 'email')],
             'role' => ['required', Rule::in(User::ROLES)],
             'password' => ['nullable', 'string', Password::min(8), 'max:255'],
-        ], ['email.unique' => 'Email đã được dùng.']);
+        ], ['email.unique' => $this->emailTakenMessage($request->input('email'))]);
         $temporary = $data['password'] ?? $this->temporaryPassword();
         $user = User::create(['name' => trim($data['name']), 'email' => $data['email'], 'role' => $data['role'], 'password' => $temporary, 'is_active' => true]);
         $user->setMustChangePassword(true);
@@ -94,7 +94,7 @@ class UserController extends Controller
             'role' => ['sometimes', Rule::in(User::ROLES)],
             'is_active' => ['sometimes', 'boolean'],
             'unlock' => ['sometimes', 'boolean'],
-        ], ['email.unique' => 'Email đã được dùng.']);
+        ], ['email.unique' => $this->emailTakenMessage($request->input('email'))]);
         $me = $request->user();
 
         $deactivate = array_key_exists('is_active', $data) && ! $data['is_active'];
@@ -149,6 +149,49 @@ class UserController extends Controller
         AuditLogger::log($request->user()->id, 'user.reset_password', 'user', $user->id);
 
         return response()->json(['temporary_password' => $temporary, 'user' => new UserResource($user->fresh())]);
+    }
+
+    #[OA\Delete(path: '/api/v1/users/{id}', summary: 'Xóa mềm tài khoản: ẩn khỏi danh sách, hủy mọi phiên, không đăng nhập được; giữ lịch sử, khôi phục được', tags: ['Tài khoản'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        responses: [new OA\Response(response: 204, description: 'Đã xóa mềm'), new OA\Response(response: 422, description: 'Tự xóa chính mình / xóa quản trị viên hoạt động cuối cùng')])]
+    public function destroy(Request $request, User $user): JsonResponse
+    {
+        if ($user->id === $request->user()->id) {
+            return $this->reject('Không tự xóa tài khoản đang đăng nhập.');
+        }
+        if ($user->role === 'admin' && $user->is_active
+            && User::where('role', 'admin')->where('is_active', true)->count() <= 1) {
+            return $this->reject('Hệ thống phải còn ít nhất một quản trị viên đang hoạt động.');
+        }
+        $user->tokens()->delete();
+        $user->delete();
+        AuditLogger::log($request->user()->id, 'user.delete', 'user', $user->id);
+
+        return response()->json(null, 204);
+    }
+
+    #[OA\Post(path: '/api/v1/users/{id}/restore', summary: 'Khôi phục tài khoản đã xóa mềm (giữ vai trò, trạng thái khóa như trước khi xóa)', tags: ['Tài khoản'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        responses: [new OA\Response(response: 200, description: 'OK', content: new OA\JsonContent(ref: '#/components/schemas/User')), new OA\Response(response: 422, description: 'Tài khoản chưa bị xóa')])]
+    public function restore(Request $request, User $user): JsonResponse
+    {
+        if (! $user->trashed()) {
+            return $this->reject('Tài khoản chưa bị xóa.');
+        }
+        $user->restore();
+        AuditLogger::log($request->user()->id, 'user.restore', 'user', $user->id);
+
+        return response()->json(new UserResource($user->fresh()));
+    }
+
+    /** Email trùng với tài khoản đã xóa mềm: gợi ý khôi phục thay vì tạo mới (email vẫn là duy nhất trong bảng). */
+    private function emailTakenMessage(mixed $email): string
+    {
+        $email = mb_strtolower(trim((string) $email));
+
+        return User::onlyTrashed()->where('email', $email)->exists()
+            ? 'Email thuộc một tài khoản đã xóa. Khôi phục tài khoản đó ở bộ lọc Đã xóa thay vì tạo mới.'
+            : 'Email đã được dùng.';
     }
 
     private function reject(string $message): JsonResponse

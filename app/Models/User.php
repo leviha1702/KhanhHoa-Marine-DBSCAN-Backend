@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Support\Facades\Cache;
 use Laravel\Sanctum\HasApiTokens;
@@ -16,10 +17,11 @@ use Laravel\Sanctum\HasApiTokens;
  * @property string $role
  * @property bool $is_active
  * @property \Illuminate\Support\Carbon|null $locked_until
+ * @property \Illuminate\Support\Carbon|null $deleted_at Xóa mềm (F1.4): ẩn khỏi danh sách, không đăng nhập được, khôi phục được.
  */
 class User extends Authenticatable
 {
-    use HasApiTokens;
+    use HasApiTokens, SoftDeletes;
 
     public const ROLES = ['viewer', 'researcher', 'admin'];
 

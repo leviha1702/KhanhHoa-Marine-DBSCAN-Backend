@@ -32,6 +32,7 @@ use OpenApi\Attributes as OA;
     new OA\Property(property: 'locked_until', type: 'string', format: 'date-time', nullable: true),
     new OA\Property(property: 'must_change_password', type: 'boolean'),
     new OA\Property(property: 'created_at', type: 'string', format: 'date-time'),
+    new OA\Property(property: 'deleted_at', type: 'string', format: 'date-time', nullable: true, description: 'Xóa mềm (F1.4)'),
 ])]
 #[OA\Schema(schema: 'Region', properties: [
     new OA\Property(property: 'id', type: 'integer'),

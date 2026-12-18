@@ -19,6 +19,7 @@ class UserResource extends JsonResource
             'locked_until' => $this->isLocked() ? $this->locked_until?->toIso8601String() : null,
             'must_change_password' => $this->mustChangePassword(),
             'created_at' => $this->created_at?->toIso8601String(),
+            'deleted_at' => $this->deleted_at?->toIso8601String(),
         ];
     }
 }

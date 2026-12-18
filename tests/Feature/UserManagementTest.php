@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 /** F1.4 quản lý tài khoản, F1.5 phân quyền. */
@@ -78,6 +79,52 @@ class UserManagementTest extends TestCase
         $this->makeUser('researcher', ['email' => 'b1@khdb.test']);
         $this->patchJson("/api/v1/users/{$a->id}", ['name' => 'Tên mới', 'email' => 'B1@khdb.test'])->assertStatus(422)->assertJsonValidationErrors('email');
         $this->patchJson("/api/v1/users/{$a->id}", ['name' => 'Tên mới', 'email' => 'a2@khdb.test'])->assertOk()->assertJsonPath('name', 'Tên mới');
+    }
+
+    public function test_soft_delete_hides_user_blocks_login_keeps_history_and_restores(): void
+    {
+        $admin = $this->actingAsRole('admin');
+        $u = $this->makeUser('researcher', ['name' => 'Người bị xóa', 'email' => 'xoa@khdb.test']);
+        \App\Services\Audit\AuditLogger::log($u->id, 'run.create', 'run', 1);
+
+        $this->deleteJson("/api/v1/users/{$u->id}")->assertNoContent();
+        $this->assertSoftDeleted('users', ['id' => $u->id]);
+        $this->assertDatabaseHas('audit_logs', ['user_id' => $admin->id, 'action' => 'user.delete', 'target_id' => $u->id]);
+        $this->getJson('/api/v1/users?search=xoa@')->assertOk()->assertJsonPath('total', 0);
+        $this->getJson('/api/v1/users?status=deleted')->assertOk()->assertJsonPath('total', 1)
+            ->assertJsonPath('data.0.id', $u->id)->assertJsonPath('data.0.deleted_at', fn ($v) => $v !== null);
+        $this->patchJson("/api/v1/users/{$u->id}", ['name' => 'X'])->assertNotFound();
+        $this->deleteJson("/api/v1/users/{$u->id}")->assertNotFound();
+        // Nhật ký vẫn hiện tên người thực hiện đã xóa.
+        $this->getJson('/api/v1/audit-logs?action=run.create')->assertOk()->assertJsonPath('data.0.user_name', 'Người bị xóa');
+        // Email của tài khoản đã xóa: không tạo trùng, gợi ý khôi phục.
+        $this->postJson('/api/v1/users', ['name' => 'Mới', 'email' => 'xoa@khdb.test', 'role' => 'viewer'])->assertStatus(422)
+            ->assertJsonPath('errors.email.0', 'Email thuộc một tài khoản đã xóa. Khôi phục tài khoản đó ở bộ lọc Đã xóa thay vì tạo mới.');
+
+        $this->app['auth']->forgetGuards();
+        $this->withHeaders(self::SPA)->postJson('/api/v1/auth/login', ['email' => 'xoa@khdb.test', 'password' => 'Secret@123'])->assertStatus(422);
+
+        Sanctum::actingAs($admin);
+        $this->postJson("/api/v1/users/{$u->id}/restore")->assertOk()->assertJsonPath('deleted_at', null)->assertJsonPath('role', 'researcher');
+        $this->assertDatabaseHas('audit_logs', ['action' => 'user.restore', 'target_id' => $u->id]);
+        $this->postJson("/api/v1/users/{$u->id}/restore")->assertStatus(422);
+        $this->getJson('/api/v1/users?search=xoa@')->assertOk()->assertJsonPath('total', 1);
+    }
+
+    public function test_soft_delete_guards_self_last_admin_and_role(): void
+    {
+        $me = $this->actingAsRole('admin');
+        $this->deleteJson("/api/v1/users/{$me->id}")->assertStatus(422)->assertJsonPath('message', 'Không tự xóa tài khoản đang đăng nhập.');
+        User::query()->where('role', 'admin')->update(['is_active' => false]);
+        $other = $this->makeUser('admin');
+        $this->deleteJson("/api/v1/users/{$other->id}")->assertStatus(422)
+            ->assertJsonPath('message', 'Hệ thống phải còn ít nhất một quản trị viên đang hoạt động.');
+
+        $this->app['auth']->forgetGuards();
+        Sanctum::actingAs($this->makeUser('researcher'));
+        $target = $this->makeUser('viewer');
+        $this->deleteJson("/api/v1/users/{$target->id}")->assertForbidden();
+        $this->postJson("/api/v1/users/{$target->id}/restore")->assertForbidden();
     }
 
     public function test_seeder_creates_one_account_per_role_idempotently(): void

@@ -57,6 +57,8 @@ Route::prefix('v1')->group(function () {
             Route::post('users', [UserController::class, 'store']);
             Route::get('users/{user}', [UserController::class, 'show']);
             Route::patch('users/{user}', [UserController::class, 'update']);
+            Route::delete('users/{user}', [UserController::class, 'destroy']); // F1.4 xóa mềm
+            Route::post('users/{user}/restore', [UserController::class, 'restore'])->withTrashed();
             Route::post('users/{user}/reset-password', [UserController::class, 'resetPassword'])->middleware('throttle:20,1'); // F1.7
             Route::get('audit-logs', [AuditLogController::class, 'index']); // F1.6
         });

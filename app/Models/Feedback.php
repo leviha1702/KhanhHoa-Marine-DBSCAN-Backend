@@ -23,12 +23,12 @@ class Feedback extends Model
 
     public function user(): BelongsTo
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(User::class)->withTrashed();
     }
 
     public function handler(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'handled_by');
+        return $this->belongsTo(User::class, 'handled_by')->withTrashed();
     }
 
     /** @return array{page?: string, email?: string|null, user_agent?: string|null, note?: string|null, in_roadmap?: bool, handled_at?: string|null} */

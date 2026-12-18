@@ -23,7 +23,7 @@ class RunBatch extends Model
 
     public function user(): BelongsTo
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(User::class)->withTrashed(); // vẫn hiện người thực hiện khi tài khoản đã xóa mềm
     }
 
     public function runs(): HasMany
