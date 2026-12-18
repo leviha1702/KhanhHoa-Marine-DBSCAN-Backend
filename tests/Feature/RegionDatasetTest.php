@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Cell;
 use App\Models\DatasetVersion;
+use App\Models\GridNetwork;
 use App\Models\Observation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -103,6 +104,25 @@ class RegionDatasetTest extends TestCase
         $this->assertSame(16, Observation::count());
         $this->assertSame(0, $v2->importReport()['inserted_rows']);
         $this->assertSame(16, $v2->importReport()['unchanged_rows']);
+    }
+
+    public function test_first_import_auto_builds_default_network_once(): void
+    {
+        $admin = $this->actingAsRole('admin');
+        $r = $this->khanhHoa();
+        $v = $this->import($r->id, $this->smallCsv());
+
+        $this->assertSame(1, GridNetwork::count());
+        $n = GridNetwork::firstOrFail();
+        $this->assertSame([$r->id, 8, 1], [$n->region_id, $n->connectivity, $n->h]);
+        $this->assertSame($n->id, $v->importReport()['auto_network_id']);
+        $this->getJson("/api/v1/networks/{$n->id}")->assertOk()->assertJsonPath('status', 'ready')->assertJsonPath('node_count', 8);
+        $this->assertDatabaseHas('audit_logs', ['user_id' => $admin->id, 'action' => 'network.build', 'target_id' => $n->id]);
+
+        // Nhập lại: vùng đã có mạng lưới thì không dựng thêm
+        $v2 = $this->import($r->id, $this->smallCsv());
+        $this->assertSame(1, GridNetwork::count());
+        $this->assertNull($v2->importReport()['auto_network_id']);
     }
 
     public function test_preview_flags_existing_version_and_overwrite_updates_values(): void
