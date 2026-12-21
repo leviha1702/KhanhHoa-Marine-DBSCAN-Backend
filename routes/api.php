@@ -6,8 +6,8 @@ use App\Http\Controllers\Api\V1\BatchController;
 use App\Http\Controllers\Api\V1\ComparisonController;
 use App\Http\Controllers\Api\V1\CopernicusDownloadController;
 use App\Http\Controllers\Api\V1\DatasetVersionController;
-use App\Http\Controllers\Api\V1\FeedbackController;
 use App\Http\Controllers\Api\V1\DataStatsController;
+use App\Http\Controllers\Api\V1\FeedbackController;
 use App\Http\Controllers\Api\V1\HealthController;
 use App\Http\Controllers\Api\V1\KDistanceController;
 use App\Http\Controllers\Api\V1\NetworkController;
@@ -91,6 +91,7 @@ Route::prefix('v1')->group(function () {
         Route::get('regions/{region}/networks', [NetworkController::class, 'index'])->middleware('can:networks.read');
         Route::post('regions/{region}/networks', [NetworkController::class, 'store'])->middleware('can:networks.write');
         Route::get('networks/{network}', [NetworkController::class, 'show'])->middleware('can:networks.read');
+        Route::delete('networks/{network}', [NetworkController::class, 'destroy'])->middleware('can:networks.write'); // N12
         Route::get('networks/{network}/edges', [NetworkController::class, 'edges'])->middleware('can:networks.read');
 
         // F4.1, F4.3-F4.5, F4.7 (Đ5)
@@ -114,6 +115,7 @@ Route::prefix('v1')->group(function () {
             Route::get('reports', [ReportController::class, 'index']);
             Route::post('reports', [ReportController::class, 'store'])->middleware('throttle:20,1');
             Route::get('reports/{report}/download', [ReportController::class, 'download'])->whereNumber('report');
+            Route::delete('reports/{report}', [ReportController::class, 'destroy'])->whereNumber('report'); // N12
         });
 
         // F4.8 (Đ8)
@@ -126,6 +128,7 @@ Route::prefix('v1')->group(function () {
             Route::post('batches', [BatchController::class, 'store'])->middleware('throttle:10,1');
             Route::get('batches/{batch}', [BatchController::class, 'show']);
             Route::post('batches/{batch}/cancel', [BatchController::class, 'cancel']);
+            Route::delete('batches/{batch}', [BatchController::class, 'destroy']); // N12
         });
 
         // F5.2-F5.4 (Đ7)
@@ -138,6 +141,7 @@ Route::prefix('v1')->group(function () {
         Route::middleware('can:feedbacks.manage')->group(function () {
             Route::get('feedbacks', [FeedbackController::class, 'index']);
             Route::patch('feedbacks/{feedback}', [FeedbackController::class, 'update'])->whereNumber('feedback');
+            Route::delete('feedbacks/{feedback}', [FeedbackController::class, 'destroy'])->whereNumber('feedback'); // N12
             Route::get('feedbacks/{feedback}/images/{n}', [FeedbackController::class, 'image'])->whereNumber(['feedback', 'n']);
         });
 
@@ -149,6 +153,8 @@ Route::prefix('v1')->group(function () {
             Route::get('notifications/unread-count', [NotificationController::class, 'unreadCount']);
             Route::post('notifications/read-all', [NotificationController::class, 'readAll']);
             Route::post('notifications/{notification}/read', [NotificationController::class, 'read'])->whereNumber('notification');
+            Route::delete('notifications', [NotificationController::class, 'destroyRead']); // N12: xóa thông báo đã đọc
+            Route::delete('notifications/{notification}', [NotificationController::class, 'destroy'])->whereNumber('notification');
         });
     });
 });

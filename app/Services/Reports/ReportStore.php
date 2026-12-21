@@ -36,6 +36,15 @@ class ReportStore
         }
     }
 
+    /** N12: bỏ thông tin báo cáo và gỡ khỏi danh sách của người tạo (tệp MinIO do controller xóa). */
+    public static function delete(int $id): void
+    {
+        if ($r = self::find($id)) {
+            Cache::forget(self::key($id));
+            Cache::forever(self::listKey((int) $r['user_id']), array_values(array_filter(Cache::get(self::listKey((int) $r['user_id']), []), fn ($x) => (int) $x !== $id)));
+        }
+    }
+
     /** @return list<array<string, mixed>> */
     public static function forUser(int $userId): array
     {

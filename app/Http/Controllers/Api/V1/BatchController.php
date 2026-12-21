@@ -18,6 +18,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use OpenApi\Attributes as OA;
 
@@ -183,6 +184,37 @@ class BatchController extends Controller
         AuditLogger::log($request->user()->id, 'batch.cancel', 'run_batch', $batch->id);
 
         return response()->json($this->present($batch->fresh()));
+    }
+
+    #[OA\Delete(path: '/api/v1/batches/{id}', summary: 'Xóa lô của mình (N12): xóa lần chạy của lô, giữ lần chạy lô khác đang dùng lại', tags: ['Phân cụm'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        responses: [new OA\Response(response: 200, description: '{deleted_runs, kept_runs}'), new OA\Response(response: 409, description: 'Lô đang chạy / có lần chạy đã công bố')])]
+    public function destroy(Request $request, RunBatch $batch): JsonResponse
+    {
+        if ($batch->user_id !== $request->user()->id) {
+            return response()->json(['message' => 'Bạn chỉ xóa được lô của chính mình.'], 403);
+        }
+        if ($batch->isActive()) {
+            return response()->json(['message' => 'Lô đang chạy. Hủy lô trước rồi xóa.'], 409);
+        }
+        if ($published = $batch->runs()->where('is_published', true)->count()) {
+            return response()->json(['message' => "Lô có {$published} lần chạy đã công bố. Hủy công bố trước rồi xóa."], 409);
+        }
+        // Lần chạy lô khác dùng lại (reused_run_ids trong meta Redis của lô đó) thì giữ, chỉ tách khỏi lô này
+        $usedElsewhere = RunBatch::whereKeyNot($batch->id)->get()->flatMap(fn (RunBatch $b) => $b->meta()['reused_run_ids'] ?? [])->map(fn ($id) => (int) $id)->all();
+        $ids = $batch->runs()->pluck('id');
+        $keep = $ids->intersect($usedElsewhere);
+        $drop = $ids->diff($usedElsewhere);
+        DB::transaction(function () use ($batch, $keep, $drop) {
+            ClusteringRun::whereIn('id', $keep)->update(['batch_id' => null]);
+            ClusteringRun::whereIn('id', $drop)->delete(); // cluster_labels xóa theo (CASCADE)
+            $batch->delete();
+        });
+        $drop->each(fn ($id) => Cache::forget(ClusteringRun::metaKey($id)));
+        Cache::forget(RunBatch::metaKey($batch->id));
+        AuditLogger::log($request->user()->id, 'batch.delete', 'run_batch', $batch->id);
+
+        return response()->json(['deleted_runs' => $drop->count(), 'kept_runs' => $keep->count()]);
     }
 
     /** @return array<string, mixed> */

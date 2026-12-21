@@ -4,8 +4,10 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Jobs\BuildNetworkJob;
+use App\Models\ClusteringRun;
 use App\Models\GridNetwork;
 use App\Models\Region;
+use App\Services\Audit\AuditLogger;
 use App\Services\Grid\GridService;
 use App\Services\Grid\NetworkBuilder;
 use Illuminate\Http\JsonResponse;
@@ -106,6 +108,25 @@ class NetworkController extends Controller
         }
 
         return response()->json($out);
+    }
+
+    #[OA\Delete(path: '/api/v1/networks/{id}', summary: 'Xóa mạng lưới (N12) kèm cạnh; không xóa khi đang dựng hoặc còn lần chạy dùng', tags: ['Mạng lưới'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        responses: [new OA\Response(response: 200, description: 'OK'), new OA\Response(response: 409, description: 'Đang dựng / còn lần chạy dùng mạng lưới')])]
+    public function destroy(Request $request, GridNetwork $network): JsonResponse
+    {
+        if ($network->status() === 'building') {
+            return response()->json(['message' => 'Mạng lưới đang dựng, chờ xong rồi xóa.'], 409);
+        }
+        // Lần chạy F4.5 lưu network_id để tái lập: còn lần chạy dùng thì không xóa (FK sẽ đặt NULL, mất dấu mạng đã dùng)
+        if ($runs = ClusteringRun::where('network_id', $network->id)->count()) {
+            return response()->json(['message' => "Mạng lưới đang được {$runs} lần chạy dùng (để tái lập kết quả). Xóa các lần chạy, lô đó trước."], 409);
+        }
+        $network->delete(); // grid_edges xóa theo (CASCADE)
+        Cache::forget(GridNetwork::statusKey($network->id));
+        AuditLogger::log($request->user()->id, 'network.delete', 'grid_network', $network->id);
+
+        return response()->json(['ok' => true]);
     }
 
     /** @return array<string, mixed> */

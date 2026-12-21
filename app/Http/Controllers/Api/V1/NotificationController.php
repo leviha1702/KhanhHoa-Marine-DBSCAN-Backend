@@ -50,6 +50,25 @@ class NotificationController extends Controller
         return response()->json(['ok' => true]);
     }
 
+    #[OA\Delete(path: '/api/v1/notifications/{id}', summary: 'Xóa một thông báo của mình (N12)', tags: ['Thông báo'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        responses: [new OA\Response(response: 200, description: 'OK'), new OA\Response(response: 404, description: 'Không có hoặc không phải của bạn')])]
+    public function destroy(Request $request, int $notification): JsonResponse
+    {
+        Notification::where('user_id', $request->user()->id)->findOrFail($notification)->delete();
+
+        return response()->json(['ok' => true]);
+    }
+
+    #[OA\Delete(path: '/api/v1/notifications', summary: 'Xóa mọi thông báo đã đọc của mình (N12); thông báo chưa đọc giữ nguyên', tags: ['Thông báo'], security: [['bearerAuth' => []]],
+        responses: [new OA\Response(response: 200, description: '{deleted}')])]
+    public function destroyRead(Request $request): JsonResponse
+    {
+        $n = Notification::where('user_id', $request->user()->id)->whereNotNull('read_at')->delete();
+
+        return response()->json(['deleted' => $n]);
+    }
+
     /** @return array<string, mixed> */
     private function present(Notification $n): array
     {

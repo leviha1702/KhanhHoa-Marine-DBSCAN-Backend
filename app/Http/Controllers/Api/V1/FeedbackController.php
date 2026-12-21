@@ -10,6 +10,7 @@ use App\Services\Audit\AuditLogger;
 use App\Support\Paginated;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
@@ -132,6 +133,21 @@ class FeedbackController extends Controller
             'Content-Type' => $mime, 'Cache-Control' => 'private, max-age=3600', 'X-Content-Type-Options' => 'nosniff',
             'Content-Security-Policy' => "default-src 'none'",
         ]);
+    }
+
+    #[OA\Delete(path: '/api/v1/feedbacks/{id}', summary: 'Xóa phản hồi (N12): xóa hẳn kèm ảnh trên MinIO', tags: ['Phản hồi'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        responses: [new OA\Response(response: 200, description: 'OK')])]
+    public function destroy(Request $request, Feedback $feedback): JsonResponse
+    {
+        if ($feedback->image_path) {
+            Storage::disk('s3')->deleteDirectory($feedback->image_path);
+        }
+        $feedback->delete();
+        Cache::forget("feedback:{$feedback->id}:meta");
+        AuditLogger::log($request->user()->id, 'feedback.delete', 'feedback', $feedback->id);
+
+        return response()->json(['ok' => true]);
     }
 
     private function present(Feedback $fb): array

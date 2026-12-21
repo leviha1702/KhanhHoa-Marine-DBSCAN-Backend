@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Jobs\GenerateReportJob;
+use App\Models\DatasetVersion;
 use App\Models\Region;
 use App\Models\RunBatch;
 use App\Services\Audit\AuditLogger;
@@ -51,7 +52,7 @@ class ReportController extends Controller
         ], ['sections.required' => 'Chọn ít nhất một nội dung.', 'sections.min' => 'Chọn ít nhất một nội dung.']);
         $region = Region::with('activeVersion')->findOrFail($d['region_id']);
         $batch = isset($d['batch_id']) ? RunBatch::find($d['batch_id']) : ($region->activeVersion ? $comparison->batchesForVersion($region->activeVersion->id, 1)->first() : null);
-        $versionRegion = $batch ? \App\Models\DatasetVersion::whereKey($batch->meta()['dataset_version_id'] ?? 0)->value('region_id') : null;
+        $versionRegion = $batch ? DatasetVersion::whereKey($batch->meta()['dataset_version_id'] ?? 0)->value('region_id') : null;
         if (! $batch || (int) $versionRegion !== $region->id) {
             return response()->json(['message' => 'Chưa có lô chạy hàng loạt nào xong cho vùng này. Báo cáo lấy kết quả của một lô (F4.6).', 'errors' => ['batch_id' => ['Không có lô.']]], 422);
         }
@@ -83,6 +84,27 @@ class ReportController extends Controller
             'filename' => trim($safe).'.'.$r['ext'], 'mime' => $r['mime'], 'encoding' => 'base64',
             'content' => base64_encode(Storage::disk('s3')->get($r['path'])),
         ]);
+    }
+
+    #[OA\Delete(path: '/api/v1/reports/{id}', summary: 'Xóa báo cáo của mình (N12): bỏ thông tin và tệp trên MinIO', tags: ['Báo cáo'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        responses: [new OA\Response(response: 200, description: 'OK'), new OA\Response(response: 404, description: 'Không có hoặc không phải của bạn'), new OA\Response(response: 409, description: 'Đang tạo')])]
+    public function destroy(Request $request, int $report): JsonResponse
+    {
+        $r = ReportStore::find($report);
+        if (! $r || $r['user_id'] !== $request->user()->id) {
+            return response()->json(['message' => 'Không tìm thấy báo cáo.'], 404);
+        }
+        if (in_array($r['status'], ['queued', 'running'], true)) {
+            return response()->json(['message' => 'Báo cáo đang được tạo, chờ xong rồi xóa.'], 409);
+        }
+        if (! empty($r['path'])) {
+            Storage::disk('s3')->delete($r['path']);
+        }
+        ReportStore::delete($report);
+        AuditLogger::log($request->user()->id, 'report.delete', 'report', $report);
+
+        return response()->json(['ok' => true]);
     }
 
     /** @return array<string, mixed> */
