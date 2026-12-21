@@ -77,7 +77,8 @@ class QueueMonitor
                     ->map(fn ($f) => [
                         'id' => $f->id, 'uuid' => $f->uuid, 'queue' => $f->queue,
                         'job' => json_decode($f->payload, true)['displayName'] ?? null,
-                        'error' => mb_substr(strtok((string) $f->exception, "\n"), 0, 300),
+                        // job_label, target, reason, hint (tiếng Việt) + error (dòng lỗi gốc, bỏ đường dẫn tệp)
+                        ...FailedJobExplainer::explain($f->payload, (string) $f->exception),
                         'failed_at' => Carbon::parse($f->failed_at)->toIso8601String(),
                     ]),
             ],

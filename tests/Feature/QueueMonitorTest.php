@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\DownloadCopernicusJob;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Jobs\RedisJob;
@@ -74,6 +75,26 @@ class QueueMonitorTest extends TestCase
             ->assertJsonPath('failed.latest.0.error', 'RuntimeException: Python lỗi');
         $this->assertEqualsWithDelta(120, $res->json('queues.0.oldest_wait_s'), 2);
         $this->assertEquals(20, $res->json('queues.0.recent.avg_wait_s'));
+    }
+
+    public function test_failed_job_is_explained_in_plain_vietnamese(): void
+    {
+        $region = $this->khanhHoa();
+        $job = new DownloadCopernicusJob('9f1c2d3e-0000-4000-8000-000000000001', $region->id, '2020-01', '2020-02', 1);
+        DB::table('failed_jobs')->insert([
+            'uuid' => 'f-2', 'connection' => 'redis', 'queue' => 'maintenance',
+            'payload' => json_encode(['displayName' => DownloadCopernicusJob::class, 'timeout' => 900, 'data' => ['command' => serialize($job)]]),
+            'exception' => "Symfony\\Component\\Process\\Exception\\ProcessTimedOutException: The process \"'python' 'download_copernicus.py'\" exceeded the timeout of 900 seconds. in /var/www/html/vendor/symfony/process/Process.php:1215\n#0 ...",
+            'failed_at' => now(),
+        ]);
+
+        $this->actingAsRole('admin');
+        $this->getJson('/api/v1/queues')->assertOk()
+            ->assertJsonPath('failed.latest.0.job_label', 'Tải dữ liệu từ Copernicus')
+            ->assertJsonPath('failed.latest.0.target', 'Khánh Hòa, tháng 01/2020 đến 02/2020')
+            ->assertJsonPath('failed.latest.0.reason', 'Chạy quá thời gian cho phép (900 giây) nên bị dừng.')
+            ->assertJsonPath('failed.latest.0.hint', 'Máy chủ Copernicus phản hồi chậm hoặc khoảng tải quá lớn. Thử lại với ít tháng hơn, hoặc thử lại sau.')
+            ->assertJsonPath('failed.latest.0.error', "Symfony\\Component\\Process\\Exception\\ProcessTimedOutException: The process \"'python' 'download_copernicus.py'\" exceeded the timeout of 900 seconds.");
     }
 
     public function test_only_admin_can_read_queues(): void
