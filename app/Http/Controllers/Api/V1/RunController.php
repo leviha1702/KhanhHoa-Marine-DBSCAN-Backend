@@ -43,6 +43,8 @@ class RunController extends Controller
             'mine' => ['nullable', 'boolean'], 'published' => ['nullable', 'boolean'],
         ]);
         $q = ClusteringRun::query()->with(['user:id,name', 'datasetVersion:id,region_id'])->orderByDesc('id')
+            // N11: Region::select bỏ vùng đã xóa mềm → ẩn lần chạy của vùng đó
+            ->whereIn('dataset_version_id', DatasetVersion::whereIn('region_id', Region::select('id'))->select('id'))
             ->when($f['region_id'] ?? null, fn ($q, $r) => $q->whereIn('dataset_version_id', DatasetVersion::where('region_id', $r)->select('id')))
             ->when($f['method'] ?? null, fn ($q, $m) => $q->where('method', $m))
             ->when($f['month'] ?? null, fn ($q, $m) => $q->where('month', $m))

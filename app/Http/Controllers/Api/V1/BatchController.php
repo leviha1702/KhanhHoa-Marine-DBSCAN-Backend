@@ -7,6 +7,7 @@ use App\Jobs\FinalizeBatchJob;
 use App\Jobs\RunDbscanJob;
 use App\Models\ClusteringRun;
 use App\Models\DatasetVersion;
+use App\Models\Region;
 use App\Models\GridNetwork;
 use App\Models\RunBatch;
 use App\Services\Audit\AuditLogger;
@@ -31,7 +32,9 @@ class BatchController extends Controller
         responses: [new OA\Response(response: 200, description: '{data, total, page, per_page}')])]
     public function index(Request $request): JsonResponse
     {
-        $q = RunBatch::where('user_id', $request->user()->id)->orderByDesc('id');
+        $q = RunBatch::where('user_id', $request->user()->id)->orderByDesc('id')
+            // N11: ẩn lô của vùng đã xóa mềm
+            ->whereDoesntHave('runs', fn ($r) => $r->whereIn('dataset_version_id', DatasetVersion::whereIn('region_id', Region::onlyTrashed()->select('id'))->select('id')));
 
         return Paginated::json($q, $request, fn (RunBatch $b) => $this->present($b));
     }

@@ -4,8 +4,13 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\RegionResource;
+use App\Models\ClusteringRun;
+use App\Models\DatasetVersion;
+use App\Models\GridNetwork;
 use App\Models\Region;
 use App\Services\Audit\AuditLogger;
+use App\Services\Import\CopernicusDownloader;
+use App\Services\Publication\PublishService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use OpenApi\Attributes as OA;
@@ -14,10 +19,15 @@ use OpenApi\Attributes as OA;
 class RegionController extends Controller
 {
     #[OA\Get(path: '/api/v1/regions', summary: 'Danh sách vùng (researcher, admin)', tags: ['Vùng và dữ liệu'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'status', in: 'query', description: 'deleted: chỉ vùng đã xóa mềm (quản trị viên)', schema: new OA\Schema(type: 'string', enum: ['deleted']))],
         responses: [new OA\Response(response: 200, description: 'OK', content: new OA\JsonContent(type: 'array', items: new OA\Items(ref: '#/components/schemas/Region')))])]
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        $regions = Region::query()->withExists('activeVersion')->withCount('datasetVersions')->orderBy('id')->get();
+        $deleted = $request->query('status') === 'deleted';
+        if ($deleted && ! $request->user()->can('regions.write')) {
+            abort(403);
+        }
+        $regions = ($deleted ? Region::onlyTrashed() : Region::query())->withExists('activeVersion')->withCount('datasetVersions')->orderBy('id')->get();
 
         return response()->json(RegionResource::collection($regions));
     }
@@ -65,6 +75,59 @@ class RegionController extends Controller
         AuditLogger::log($request->user()->id, 'region.update', 'region', $region->id);
 
         return response()->json(new RegionResource($region));
+    }
+
+    #[OA\Delete(path: '/api/v1/regions/{id}', summary: 'Xóa mềm vùng (N11): ẩn khỏi danh sách, bản đồ công khai, lần chạy; giữ dữ liệu, khôi phục được', tags: ['Vùng và dữ liệu'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(required: ['name'], properties: [
+            new OA\Property(property: 'name', type: 'string', description: 'Gõ lại đúng tên vùng để xác nhận'),
+        ])),
+        responses: [new OA\Response(response: 204, description: 'Đã xóa mềm'), new OA\Response(response: 422, description: 'Tên xác nhận sai'),
+            new OA\Response(response: 409, description: 'Vùng đang có việc chạy dở (tải, nhập, dựng mạng, phân cụm)')])]
+    public function destroy(Request $request, Region $region): JsonResponse
+    {
+        $name = $request->validate(['name' => ['required', 'string', 'max:100']])['name'];
+        if (trim($name) !== $region->name) {
+            return response()->json(['message' => 'Tên xác nhận không khớp tên vùng.', 'errors' => ['name' => ['Gõ đúng tên vùng để xác nhận xóa.']]], 422);
+        }
+        if ($busy = $this->busyWork($region)) {
+            return response()->json(['message' => "Vùng đang có việc chạy dở ({$busy}). Chờ xong rồi xóa."], 409);
+        }
+        $region->delete();
+        PublishService::bumpCache($region->id);
+        AuditLogger::log($request->user()->id, 'region.delete', 'region', $region->id);
+
+        return response()->json(null, 204);
+    }
+
+    #[OA\Post(path: '/api/v1/regions/{id}/restore', summary: 'Khôi phục vùng đã xóa mềm (N11): dữ liệu, mạng lưới, lần chạy, bản công bố hiện lại như trước', tags: ['Vùng và dữ liệu'], security: [['bearerAuth' => []]],
+        parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        responses: [new OA\Response(response: 200, description: 'OK', content: new OA\JsonContent(ref: '#/components/schemas/Region')), new OA\Response(response: 422, description: 'Vùng chưa bị xóa')])]
+    public function restore(Request $request, Region $region): JsonResponse
+    {
+        if (! $region->trashed()) {
+            return response()->json(['message' => 'Vùng chưa bị xóa.'], 422);
+        }
+        $region->restore();
+        PublishService::bumpCache($region->id);
+        AuditLogger::log($request->user()->id, 'region.restore', 'region', $region->id);
+
+        return response()->json(new RegionResource($region->fresh()));
+    }
+
+    /** Việc nền chưa xong của vùng: job của vùng đã xóa không còn đọc được vùng (quan hệ loại vùng xóa mềm) nên phải chờ xong. */
+    private function busyWork(Region $region): ?string
+    {
+        $versions = $region->datasetVersions()->get();
+        $runs = ClusteringRun::whereIn('dataset_version_id', $versions->pluck('id'))->whereIn('status', ['queued', 'running'])->count();
+        $busy = array_filter([
+            CopernicusDownloader::activeFor($region) ? 'đang tải từ Copernicus' : null,
+            $versions->contains(fn (DatasetVersion $v) => $v->status() === 'importing') ? 'đang nhập dữ liệu' : null,
+            $region->networks()->get()->contains(fn (GridNetwork $n) => $n->status() === 'building') ? 'đang dựng mạng lưới' : null,
+            $runs ? "{$runs} lần chạy chưa xong" : null,
+        ]);
+
+        return $busy ? implode(', ', $busy) : null;
     }
 
     /** @return array<string, mixed> */

@@ -69,6 +69,9 @@ class NetworkController extends Controller
             'month' => ['nullable', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
             'alpha' => ['nullable', 'numeric', 'between:0,100'], 'beta' => ['nullable', 'numeric', 'between:0,100'], 'gamma' => ['nullable', 'numeric', 'between:0,10'],
         ]);
+        if (! $network->region) {
+            return response()->json(['message' => 'Vùng của mạng lưới đã bị xóa.'], 404); // N11: vùng xóa mềm
+        }
         if ($network->status() !== 'ready') {
             return response()->json(['message' => 'Mạng lưới chưa dựng xong.'], 409);
         }

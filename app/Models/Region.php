@@ -6,10 +6,16 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
-/** Vùng nghiên cứu (ERD regions, F2.1). Bước lưới 1/12° của GLORYS12V1. */
+/**
+ * Vùng nghiên cứu (ERD regions, F2.1). Bước lưới 1/12° của GLORYS12V1.
+ * N11 xóa mềm: vùng đã xóa bị loại khỏi mọi truy vấn Region (danh sách, route binding, bản đồ công khai); dữ liệu giữ nguyên.
+ */
 class Region extends Model
 {
+    use SoftDeletes;
+
     public const GRID_STEP = 1 / 12;
 
     protected $fillable = ['name', 'lat_min', 'lat_max', 'lon_min', 'lon_max'];

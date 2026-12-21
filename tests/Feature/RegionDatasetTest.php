@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Cell;
+use App\Models\ClusteringRun;
 use App\Models\DatasetVersion;
 use App\Models\GridNetwork;
 use App\Models\Observation;
@@ -123,6 +124,48 @@ class RegionDatasetTest extends TestCase
         $v2 = $this->import($r->id, $this->smallCsv());
         $this->assertSame(1, GridNetwork::count());
         $this->assertNull($v2->importReport()['auto_network_id']);
+    }
+
+    public function test_soft_delete_region_hides_it_and_restore_brings_it_back(): void
+    {
+        $admin = $this->actingAsRole('admin');
+        $r = $this->khanhHoa();
+        $this->import($r->id, $this->smallCsv());
+        $this->getJson("/api/v1/public/regions/{$r->id}/grid")->assertOk();
+
+        $this->deleteJson("/api/v1/regions/{$r->id}", ['name' => 'Khánh'])->assertStatus(422)->assertJsonValidationErrors('name');
+        $this->deleteJson("/api/v1/regions/{$r->id}", ['name' => ' Khánh Hòa '])->assertNoContent();
+
+        $this->assertSoftDeleted('regions', ['id' => $r->id]);
+        $this->assertSame(16, Observation::count(), 'dữ liệu giữ nguyên');
+        $this->getJson('/api/v1/regions')->assertOk()->assertJsonCount(0);
+        $this->getJson("/api/v1/regions/{$r->id}")->assertNotFound();
+        $this->getJson("/api/v1/public/regions/{$r->id}/grid")->assertNotFound();
+        $this->getJson("/api/v1/networks/{$r->networks()->value('id')}/edges")->assertNotFound();
+        $this->getJson('/api/v1/regions?status=deleted')->assertOk()->assertJsonPath('0.id', $r->id)->assertJsonPath('0.has_data', true);
+        $this->assertDatabaseHas('audit_logs', ['user_id' => $admin->id, 'action' => 'region.delete', 'target_id' => $r->id]);
+
+        $this->postJson("/api/v1/regions/{$r->id}/restore")->assertOk()->assertJsonPath('deleted_at', null);
+        $this->postJson("/api/v1/regions/{$r->id}/restore")->assertStatus(422);
+        $this->getJson('/api/v1/regions')->assertOk()->assertJsonPath('0.id', $r->id);
+        $this->getJson("/api/v1/public/regions/{$r->id}/grid")->assertOk();
+        $this->assertDatabaseHas('audit_logs', ['user_id' => $admin->id, 'action' => 'region.restore', 'target_id' => $r->id]);
+    }
+
+    public function test_region_with_unfinished_work_cannot_be_deleted_and_researcher_cannot_delete(): void
+    {
+        $admin = $this->actingAsRole('admin');
+        $r = $this->khanhHoa();
+        $v = $this->import($r->id, $this->smallCsv());
+        ClusteringRun::create(['user_id' => $admin->id, 'dataset_version_id' => $v->id, 'method' => 'baseline', 'month' => '2023-06',
+            'eps' => 0.3, 'min_pts' => 4, 'w_t' => 1, 'w_s' => 1, 'w_x' => 0, 'status' => 'queued']);
+        $this->deleteJson("/api/v1/regions/{$r->id}", ['name' => 'Khánh Hòa'])->assertStatus(409)
+            ->assertJsonPath('message', 'Vùng đang có việc chạy dở (1 lần chạy chưa xong). Chờ xong rồi xóa.');
+        $this->assertNotSoftDeleted('regions', ['id' => $r->id]);
+
+        $this->actingAsRole('researcher');
+        $this->deleteJson("/api/v1/regions/{$r->id}", ['name' => 'Khánh Hòa'])->assertForbidden();
+        $this->getJson('/api/v1/regions?status=deleted')->assertForbidden();
     }
 
     public function test_preview_flags_existing_version_and_overwrite_updates_values(): void

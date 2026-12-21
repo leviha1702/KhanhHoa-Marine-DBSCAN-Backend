@@ -68,6 +68,8 @@ Route::prefix('v1')->group(function () {
         Route::get('regions/{region}', [RegionController::class, 'show'])->middleware('can:regions.read');
         Route::post('regions', [RegionController::class, 'store'])->middleware('can:regions.write');
         Route::patch('regions/{region}', [RegionController::class, 'update'])->middleware('can:regions.write');
+        Route::delete('regions/{region}', [RegionController::class, 'destroy'])->middleware('can:regions.write'); // N11
+        Route::post('regions/{region}/restore', [RegionController::class, 'restore'])->middleware('can:regions.write')->withTrashed();
 
         // F2.3, F2.4, F2.6
         Route::get('regions/{region}/dataset-versions', [DatasetVersionController::class, 'index'])->middleware('can:datasets.read');

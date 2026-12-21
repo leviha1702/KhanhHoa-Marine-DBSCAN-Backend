@@ -21,6 +21,7 @@ class RegionResource extends JsonResource
             'has_data' => (bool) ($this->active_version_exists ?? $this->activeVersion()->exists()),
             'versions_count' => $this->dataset_versions_count ?? $this->datasetVersions()->count(),
             'has_published' => (bool) ($this->published_runs_exists ?? $this->publishedRuns()->exists()),
+            'deleted_at' => $this->deleted_at?->toIso8601String(),
         ];
     }
 }
