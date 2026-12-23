@@ -20,14 +20,18 @@ use App\Http\Controllers\Api\V1\ReportController;
 use App\Http\Controllers\Api\V1\RunController;
 use App\Http\Controllers\Api\V1\TemplateController;
 use App\Http\Controllers\Api\V1\UserController;
+use App\Http\Middleware\ThrottleApiFailOpen;
 use Illuminate\Support\Facades\Route;
+use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
 
 // Tiền tố /api/v1. Quyền theo config/permissions.php (ma trận mục 7). Đợt 1: F1.1-F1.5, F2.1, F2.3-F2.6, F3.1-F3.4, F6.1-F6.2; Đ5: F4.1, F4.3-F4.5, F4.7, F5.1; Đ6: F4.6, F1.10; Đ7: F5.2-F5.4; Đ8: F4.8, F6.3-F6.5; Đ9: F4.2, F4.9; Đ10: F1.6, F1.7, F5.5.
 Route::prefix('v1')->group(function () {
-    Route::get('health', HealthController::class);
+    // BUG-R1-13: /health không mở phiên; giới hạn riêng 'health' (BUG-R2-11), Redis mất thì bỏ qua giới hạn nên vẫn báo đúng trạng thái
+    Route::get('health', HealthController::class)->withoutMiddleware([ThrottleApiFailOpen::class.':api', EnsureFrontendRequestsAreStateful::class])
+        ->middleware(ThrottleApiFailOpen::class.':health');
 
-    // F6.1, F6.2 công khai
-    Route::prefix('public/regions')->controller(PublicController::class)->group(function () {
+    // F6.1, F6.2 công khai. BUG-R1-13: không cần phiên (phiên lưu ở Redis), nên không mở phiên dù trình duyệt gửi Origin
+    Route::prefix('public/regions')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)->controller(PublicController::class)->group(function () {
         Route::get('/', 'regions');
         Route::get('{region}/grid', 'grid');
         Route::get('{region}/months', 'months');
@@ -35,7 +39,7 @@ Route::prefix('v1')->group(function () {
         Route::get('{region}/clusters', 'clusters');
         Route::get('{region}/cells/{cellId}', 'cell')->whereNumber('cellId');
     });
-    Route::get('public/regions/{region}/comparison', [ComparisonController::class, 'publicComparison']);
+    Route::get('public/regions/{region}/comparison', [ComparisonController::class, 'publicComparison'])->withoutMiddleware(EnsureFrontendRequestsAreStateful::class);
 
     // F1.1 đăng nhập
     Route::post('feedbacks', [FeedbackController::class, 'store'])->middleware('throttle:feedback'); // F1.8, không cần đăng nhập
@@ -70,6 +74,14 @@ Route::prefix('v1')->group(function () {
         Route::patch('regions/{region}', [RegionController::class, 'update'])->middleware('can:regions.write');
         Route::delete('regions/{region}', [RegionController::class, 'destroy'])->middleware('can:regions.write'); // N11
         Route::post('regions/{region}/restore', [RegionController::class, 'restore'])->middleware('can:regions.write')->withTrashed();
+
+        // BUG-R2-26 (N-05, chốt 2026-12-21): dữ liệu gốc của vùng chưa công bố chỉ đọc trong khu làm việc (nhà nghiên cứu, quản trị)
+        Route::middleware('can:datasets.read')->controller(PublicController::class)->name('workspace.')->group(function () {
+            Route::get('regions/{region}/grid', 'grid')->name('grid');
+            Route::get('regions/{region}/months', 'months')->name('months');
+            Route::get('regions/{region}/values', 'values')->name('values');
+            Route::get('regions/{region}/cells/{cellId}', 'cell')->whereNumber('cellId')->name('cell');
+        });
 
         // F2.3, F2.4, F2.6
         Route::get('regions/{region}/dataset-versions', [DatasetVersionController::class, 'index'])->middleware('can:datasets.read');

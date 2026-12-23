@@ -6,6 +6,7 @@ use App\Models\Cell;
 use App\Models\Region;
 use Illuminate\Http\File;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Process\Exceptions\ProcessTimedOutException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
@@ -16,7 +17,8 @@ use Illuminate\Support\Facades\Storage;
  */
 class NetcdfConverter
 {
-    public const TIMEOUT_SECONDS = 120;
+    /** BUG-R1-19: nhỏ hơn fastcgi_read_timeout 120 s của Nginx để người dùng nhận lỗi rõ ràng thay vì 504. */
+    public const TIMEOUT_SECONDS = 100;
 
     /** Chữ ký NetCDF4 (HDF5) hoặc NetCDF3 cổ điển. */
     public static function isNetcdf(string $path): bool
@@ -36,7 +38,15 @@ class NetcdfConverter
             array_push($args, '--anchor-lat', (string) $anchor->latitude, '--anchor-lon', (string) $anchor->longitude,
                 '--anchor-row', (string) $anchor->row, '--anchor-col', (string) $anchor->col);
         }
-        $result = Process::timeout(self::TIMEOUT_SECONDS)->env(['HDF5_DISABLE_VERSION_CHECK' => '2'])->run($args);
+        try {
+            $result = Process::timeout(self::TIMEOUT_SECONDS)->env(['HDF5_DISABLE_VERSION_CHECK' => '2'])->run($args);
+        } catch (ProcessTimedOutException $e) {
+            // BUG-R1-19: quá thời gian thì báo lỗi nhập (422), không để lỗi không bắt thành 500
+            @unlink($csv);
+            Log::warning('netcdf.convert_timeout', ['region_id' => $region->id, 'seconds' => self::TIMEOUT_SECONDS]);
+
+            return ['error' => 'Chuyển tệp NetCDF quá '.self::TIMEOUT_SECONDS.' giây. Hãy chia tệp theo khoảng tháng ngắn hơn rồi tải lên lại.'];
+        }
         $lines = preg_split('/\R/', trim($result->output()));
         $out = json_decode((string) end($lines), true);
         if (! $result->successful() || ! is_array($out) || isset($out['error'])) {

@@ -14,9 +14,11 @@ use App\Services\Dbscan\RunParams;
 use App\Services\Evaluation\ClusterSummary;
 use App\Services\Grid\GridService;
 use App\Support\Paginated;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\Rule;
 use OpenApi\Attributes as OA;
 
@@ -86,6 +88,9 @@ class RunController extends Controller
             'delta.gt' => 'Δ phải lớn hơn 0 (bỏ trống nếu không dùng).',
         ]);
         $version = DatasetVersion::findOrFail($d['dataset_version_id']);
+        if (! $version->region) {
+            return response()->json(['message' => 'Vùng của phiên bản dữ liệu đã bị xóa.'], 404); // BUG-R3-A1-1: N11 vùng xóa mềm
+        }
         $params = RunParams::make($version->id, $d['method'], $d['month'], (float) $d['eps'], (int) $d['min_pts'],
             (float) ($d['w_t'] ?? 1), (float) ($d['w_s'] ?? 1), (float) ($d['w_x'] ?? 0), null,
             isset($d['delta']) ? (float) $d['delta'] : null);
@@ -111,16 +116,55 @@ class RunController extends Controller
             Cache::increment(ConfigTemplate::usesKey((int) $d['template_id']));
         }
 
-        $reused = RunParams::reusable($params);
+        // BUG-R3-A2-1: request trùng tham số xếp hàng qua một khóa, request sau thấy lần chạy của request trước và dùng lại
+        try {
+            $out = Cache::lock('run:create:'.md5(json_encode($params)), 15)
+                ->block(5, fn () => $this->createOrReuse($params, $request->user()->id));
+        } catch (LockTimeoutException) {
+            return response()->json(['message' => 'Đang tạo lần chạy cùng tham số. Thử lại sau ít giây.'], 409);
+        }
+        if ($out instanceof JsonResponse) {
+            return $out;
+        }
+        $run = $out;
+        AuditLogger::log($request->user()->id, 'run.create', 'clustering_run', $run->id);
+
+        return response()->json([...$this->present($run->fresh()), 'reused' => false], 202);
+    }
+
+    /** BUG-R1-11, BUG-R2-15: dùng lại lần chạy trùng (đã xong, đang chờ, đang chạy) hoặc tạo mới và đẩy job; gọi trong khóa. */
+    private function createOrReuse(array $params, int $userId): ClusteringRun|JsonResponse
+    {
+        $reused = RunParams::reusable($params) ?? RunParams::inProgress($params);
         if ($reused) {
             return response()->json([...$this->present($reused), 'reused' => true]);
         }
+        try {
+            $run = ClusteringRun::create([...$params, 'user_id' => $userId, 'status' => 'queued']);
+        } catch (QueryException $e) {
+            // BUG-R3-A5-4: mạng lưới bị xóa giữa bước kiểm và lúc ghi (khóa ngoại) → 422, không 500
+            if (($e->errorInfo[1] ?? null) === 1452 && $params['network_id'] !== null) {
+                return $this->invalid('network_id', 'Mạng lưới vừa bị xóa. Chọn hoặc dựng mạng lưới khác.');
+            }
+            throw $e;
+        }
+        // BUG-R2-15: lần chạy trùng tạo trước mà không qua khóa (Redis vừa mất khóa) → bỏ lần chạy vừa tạo
+        if ($earlier = RunParams::inProgress($params, before: $run->id)) {
+            $run->delete();
 
-        $run = ClusteringRun::create([...$params, 'user_id' => $request->user()->id, 'status' => 'queued']);
-        AuditLogger::log($request->user()->id, 'run.create', 'clustering_run', $run->id);
-        RunDbscanJob::dispatch($run->id);
+            return response()->json([...$this->present($earlier), 'reused' => true]);
+        }
+        try {
+            RunDbscanJob::dispatch($run->id);
+        } catch (\Throwable $e) {
+            // BUG-R1-09: không đẩy được job (Redis lỗi) thì bỏ lần chạy vừa tạo, không để kẹt "queued"
+            report($e);
+            $run->delete();
 
-        return response()->json([...$this->present($run->fresh()), 'reused' => false], 202);
+            return response()->json(['message' => 'Hàng đợi xử lý tạm thời không sẵn sàng. Thử lại sau ít phút.'], 503);
+        }
+
+        return $run;
     }
 
     #[OA\Get(path: '/api/v1/runs/{id}', summary: 'Chi tiết lần chạy: tham số, trạng thái, chỉ số', tags: ['Phân cụm'], security: [['bearerAuth' => []]],
@@ -161,7 +205,7 @@ class RunController extends Controller
             return response()->json(['message' => 'Lần chạy đang trong hàng đợi hoặc đang chạy, chưa xóa được.'], 409);
         }
         $run->delete();
-        \Illuminate\Support\Facades\Cache::forget(ClusteringRun::metaKey($run->id));
+        Cache::forget(ClusteringRun::metaKey($run->id));
         AuditLogger::log($request->user()->id, 'run.delete', 'clustering_run', $run->id);
 
         return response()->json(['ok' => true]);

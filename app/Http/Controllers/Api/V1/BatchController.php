@@ -7,13 +7,15 @@ use App\Jobs\FinalizeBatchJob;
 use App\Jobs\RunDbscanJob;
 use App\Models\ClusteringRun;
 use App\Models\DatasetVersion;
-use App\Models\Region;
 use App\Models\GridNetwork;
+use App\Models\Region;
 use App\Models\RunBatch;
+use App\Models\User;
 use App\Services\Audit\AuditLogger;
 use App\Services\Dbscan\RunParams;
 use App\Support\Paginated;
 use Illuminate\Bus\Batch;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Bus;
@@ -75,10 +77,24 @@ class BatchController extends Controller
         }
         $delta = isset($d['delta']) ? (float) $d['delta'] : null;
         $user = $request->user();
+        // BUG-R3-A2-1 (lô): request tạo lô của cùng người dùng xếp hàng qua một khóa, request sau thấy lô đang chạy → 409
+        try {
+            return Cache::lock("batch:create:user:{$user->id}", 30)->block(5, fn () => $this->createBatch($d, $epsBy, $delta, $user));
+        } catch (LockTimeoutException) {
+            return response()->json(['message' => 'Bạn đang có một lô chạy. Chờ lô xong hoặc hủy lô trước khi tạo lô mới.'], 409);
+        }
+    }
+
+    /** Phần tạo lô của store(), gọi trong khóa theo người dùng. */
+    private function createBatch(array $d, array $epsBy, ?float $delta, User $user): JsonResponse
+    {
         if (RunBatch::where('user_id', $user->id)->whereIn('status', ['queued', 'running'])->exists()) {
             return response()->json(['message' => 'Bạn đang có một lô chạy. Chờ lô xong hoặc hủy lô trước khi tạo lô mới.'], 409);
         }
         $version = DatasetVersion::findOrFail($d['dataset_version_id']);
+        if (! $version->region) {
+            return response()->json(['message' => 'Vùng của phiên bản dữ liệu đã bị xóa.'], 404); // BUG-R3-A1-2: N11 vùng xóa mềm
+        }
         if ($version->status() !== 'ready') {
             return $this->invalid('dataset_version_id', 'Phiên bản dữ liệu chưa nhập xong hoặc bị lỗi.');
         }
@@ -110,6 +126,12 @@ class BatchController extends Controller
         }
 
         $batch = RunBatch::create(['user_id' => $user->id, 'total_runs' => count($months) * count($d['methods']), 'status' => 'running']);
+        // BUG-R2-15: hai request cùng qua bước kiểm ở trên thì lô tạo sau tự rút lui (ghi rồi kiểm lại, không cần khóa)
+        if (RunBatch::where('user_id', $user->id)->whereIn('status', ['queued', 'running'])->where('id', '<', $batch->id)->exists()) {
+            $batch->delete();
+
+            return response()->json(['message' => 'Bạn đang có một lô chạy. Chờ lô xong hoặc hủy lô trước khi tạo lô mới.'], 409);
+        }
         $reused = [];
         $jobs = [];
         foreach ($months as $month) {
@@ -138,6 +160,23 @@ class BatchController extends Controller
         AuditLogger::log($user->id, 'batch.create', 'run_batch', $batch->id);
 
         $id = $batch->id;
+        try {
+            $this->dispatchBatch($id, $jobs);
+        } catch (\Throwable $e) {
+            // BUG-R1-10: không đẩy được job (Redis lỗi) thì đóng lô và bỏ các lần chạy chưa chạy, không để lô kẹt "running"
+            report($e);
+            ClusteringRun::where('batch_id', $id)->where('status', 'queued')->delete();
+            $batch->update(['status' => 'failed']);
+
+            return response()->json(['message' => 'Hàng đợi xử lý tạm thời không sẵn sàng. Thử lại sau ít phút.'], 503);
+        }
+
+        return response()->json($this->present($batch->fresh()), 202);
+    }
+
+    /** @param list<RunDbscanJob> $jobs */
+    private function dispatchBatch(int $id, array $jobs): void
+    {
         if ($jobs) {
             $bus = Bus::batch($jobs)->name("khdb-run-batch-{$id}")->onQueue('batch')->allowFailures()
                 ->finally(function (Batch $b) use ($id) {
@@ -149,8 +188,6 @@ class BatchController extends Controller
         } else {
             FinalizeBatchJob::dispatch($id);
         }
-
-        return response()->json($this->present($batch->fresh()), 202);
     }
 
     #[OA\Get(path: '/api/v1/batches/{id}', summary: 'Tiến độ lô', tags: ['Phân cụm'], security: [['bearerAuth' => []]],
@@ -197,6 +234,10 @@ class BatchController extends Controller
         if ($batch->isActive()) {
             return response()->json(['message' => 'Lô đang chạy. Hủy lô trước rồi xóa.'], 409);
         }
+        // BUG-R3-A1-3: lần chạy đang chạy dở (job đã lấy trước khi hủy) thì không xóa, như RunController::destroy
+        if ($running = $batch->runs()->where('status', 'running')->count()) {
+            return response()->json(['message' => "Lô còn {$running} lần chạy đang chạy dở. Chờ ít giây cho xong rồi xóa."], 409);
+        }
         if ($published = $batch->runs()->where('is_published', true)->count()) {
             return response()->json(['message' => "Lô có {$published} lần chạy đã công bố. Hủy công bố trước rồi xóa."], 409);
         }
@@ -211,7 +252,10 @@ class BatchController extends Controller
             $batch->delete();
         });
         $drop->each(fn ($id) => Cache::forget(ClusteringRun::metaKey($id)));
-        Cache::forget(RunBatch::metaKey($batch->id));
+        // BUG-R3-A5-2: không để khóa Redis không hết hạn của lô đã xóa
+        foreach ([RunBatch::metaKey($batch->id), RunBatch::counterKey($batch->id, 'done'), RunBatch::counterKey($batch->id, 'failed'), RunBatch::counterKey($batch->id, 'notified')] as $key) {
+            Cache::forget($key);
+        }
         AuditLogger::log($request->user()->id, 'batch.delete', 'run_batch', $batch->id);
 
         return response()->json(['deleted_runs' => $drop->count(), 'kept_runs' => $keep->count()]);

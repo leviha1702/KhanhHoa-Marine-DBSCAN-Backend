@@ -21,6 +21,9 @@ class PublicationController extends Controller
             new OA\Response(response: 422, description: 'Lần chạy chưa hoàn thành')])]
     public function publish(Request $request, ClusteringRun $run): JsonResponse
     {
+        if (! $run->datasetVersion?->region) {
+            return response()->json(['message' => 'Vùng của phiên bản dữ liệu đã bị xóa.'], 404); // BUG-R3-A2-3: N11 vùng xóa mềm
+        }
         $r = $this->service->publish($run, $request->boolean('confirm'), $request->user()->id);
         if ($r['status'] === 'not_done') {
             return response()->json(['message' => 'Chỉ công bố được lần chạy đã hoàn thành.'], 422);

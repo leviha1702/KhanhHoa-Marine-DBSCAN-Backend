@@ -55,7 +55,13 @@ class FinalizeBatchJob implements ShouldQueue
         $title = $cancelled
             ? "Lô #{$batch->id} đã hủy: {$done} lần chạy xong trước khi hủy"
             : "Lô #{$batch->id} đã chạy xong: ".($done + $reused)." thành công, {$failed} lỗi".($reused ? " ({$reused} dùng lại)" : '');
-        Notification::send($batch->user_id, 'batch_done', $title, '/app/so-sanh');
+        if (! RunBatch::whereKey($batch->id)->exists()) {
+            return; // BUG-R3-A5-3: lô bị xóa trong lúc tính chỉ số → không thông báo về lô không còn
+        }
+        // BUG-R1-17: job chạy lại (tries, chạy tay) thì chỉ tính lại chỉ số, không gửi thêm thông báo
+        if (Cache::add("batch:{$batch->id}:notified", true, now()->addDays(30))) {
+            Notification::send($batch->user_id, 'batch_done', $title, '/app/so-sanh');
+        }
         Log::info('batch.done', ['batch_id' => $batch->id, 'done' => $done, 'failed' => $failed, 'reused' => $reused, 'metrics_ms' => $metricsMs, 'cancelled' => $cancelled]);
     }
 

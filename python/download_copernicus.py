@@ -9,6 +9,7 @@ code: credentials (sai/thiếu tài khoản), network (mất mạng, hết giờ
 import argparse
 import json
 import os
+import re
 import sys
 import warnings
 
@@ -25,7 +26,8 @@ def classify(exc):
     name = type(exc).__name__
     text = f"{name}: {exc}"
     low = text.lower()
-    if "credential" in low or "unauthori" in low or "401" in low or "403" in low or "login" in low:
+    # BUG-R1-21: mã HTTP 401/403 đứng riêng, không khớp số trong tọa độ như 109.401
+    if "credential" in low or "unauthori" in low or re.search(r"(?<![\d.])40[13](?!\d|\.\d)", low) or "login" in low:
         return "credentials", "Tài khoản Copernicus Marine không hợp lệ hoặc chưa cấu hình."
     if any(k in low for k in ("connection", "timeout", "timed out", "name resolution", "network", "max retries", "ssl")):
         return "network", "Không kết nối được tới Copernicus Marine (mạng hoặc dịch vụ đang lỗi). Thử lại sau."

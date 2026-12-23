@@ -5,6 +5,7 @@ namespace App\Services\Grid;
 use App\Models\DatasetVersion;
 use App\Models\Observation;
 use App\Models\Region;
+use App\Support\SafeCache;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -22,7 +23,7 @@ class GridService
             return null;
         }
 
-        return Cache::remember(Region::gridCacheKey($region->id), 86400, function () use ($region, $version) {
+        return SafeCache::remember(Region::gridCacheKey($region->id), 86400, function () use ($region, $version) {
             $cells = DB::table('cells')
                 ->whereIn('id', Observation::query()->select('cell_id')->where('dataset_version_id', $version->id))
                 ->orderBy('row')->orderBy('col')
@@ -58,7 +59,7 @@ class GridService
         $key = DatasetVersion::valuesKey($vid, $month).($exact ? ':exact' : '');
         $r = fn (float $x, int $d) => $exact ? $x : round($x, $d);
 
-        return Cache::remember($key, 86400, function () use ($grid, $vid, $month, $r) {
+        return SafeCache::remember($key, 86400, function () use ($grid, $vid, $month, $r) {
             $rows = DB::table('observations')->where('dataset_version_id', $vid)->where('time', $month)
                 ->get(['cell_id', 'thetao', 'so', 'uo', 'vo'])->keyBy('cell_id');
             $out = ['t' => [], 's' => [], 'u' => [], 'v' => []];

@@ -71,14 +71,20 @@ class RunDbscanJob implements ShouldQueue
             }
         });
         $labelsMs = (int) round((hrtime(true) - $t1) / 1e6);
+        if (! ClusteringRun::whereKey($run->id)->exists()) {
+            return; // BUG-R3-A5-1/2: lần chạy bị xóa trong lúc chạy → không ghi meta, bộ đếm lô (khóa Redis không hết hạn)
+        }
 
         if ($this->deferMetrics) {
+            $counted = (bool) ($run->meta()['labels_ready'] ?? false); // BUG-R2-18: job giao lại không đếm tiến độ lô lần 2
             $run->update(['runtime_ms' => $runtimeMs]);
             Cache::forever(ClusteringRun::metaKey($run->id), [
                 'algo_version' => DbscanService::ALGO_VERSION, 'peak_memory_bytes' => $peak, 'cells' => count($labels),
                 'labels_ms' => $labelsMs, 'labels_ready' => true,
             ]);
-            Cache::increment(RunBatch::counterKey((int) $run->batch_id, 'done'));
+            if (! $counted) {
+                Cache::increment(RunBatch::counterKey((int) $run->batch_id, 'done'));
+            }
 
             return;
         }

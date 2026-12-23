@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Jobs\DownloadCopernicusJob;
 use App\Models\Region;
 use App\Services\Import\CopernicusDownloader;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -60,13 +61,17 @@ class CopernicusDownloadController extends Controller
             return response()->json(['message' => 'Chưa cấu hình tài khoản Copernicus Marine trên máy chủ (COPERNICUSMARINE_SERVICE_USERNAME/PASSWORD).'], 503);
         }
 
-        $state = Cache::lock("copernicus:download:lock:{$region->id}", 10)->block(5, function () use ($region, $d, $request) {
-            if (CopernicusDownloader::activeFor($region)) {
-                return null;
-            }
+        try {
+            $state = Cache::lock("copernicus:download:lock:{$region->id}", 10)->block(5, function () use ($region, $d, $request) {
+                if (CopernicusDownloader::activeFor($region)) {
+                    return null;
+                }
 
-            return CopernicusDownloader::create($region, $d['month_from'], $d['month_to'], $request->user()->id);
-        });
+                return CopernicusDownloader::create($region, $d['month_from'], $d['month_to'], $request->user()->id);
+            });
+        } catch (LockTimeoutException) {
+            $state = null; // BUG-R2-14: request khác đang tạo lần tải cho vùng này → 409 như khi đã có lần tải, không 500
+        }
         if (! $state) {
             return response()->json(['message' => 'Vùng này đang có một lần tải chưa xong.'], 409);
         }

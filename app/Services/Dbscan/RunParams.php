@@ -22,6 +22,13 @@ class RunParams
         ];
     }
 
+    /** BUG-R1-11: lần chạy cùng tham số đang chờ hoặc đang chạy (chưa có kết quả, sẽ chạy bằng ALGO_VERSION hiện tại); $before: chỉ lần chạy tạo trước id này (BUG-R2-15). */
+    public static function inProgress(array $params, ?int $before = null): ?ClusteringRun
+    {
+        return ClusteringRun::where($params)->whereIn('status', ['queued', 'running'])
+            ->when($before, fn ($q) => $q->where('id', '<', $before))->orderBy('id')->first(); // BUG-R3-A2-1: bản cũ nhất, không phải bản trùng sắp rút lui
+    }
+
     /** Lần chạy đã xong, cùng tham số, cùng ALGO_VERSION. */
     public static function reusable(array $params): ?ClusteringRun
     {

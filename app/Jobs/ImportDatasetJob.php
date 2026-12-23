@@ -34,6 +34,7 @@ class ImportDatasetJob implements ShouldQueue
     public function handle(CsvImporter $importer): void
     {
         $version = DatasetVersion::with('region')->findOrFail($this->versionId);
+        $previousAutoNetwork = Cache::get(DatasetVersion::importKey($version->id))['auto_network_id'] ?? null;
         Log::info('import.start', ['dataset_version_id' => $version->id, 'mode' => $this->mode]);
         $importer->progress($version, ['status' => 'importing', 'started_at' => now()->toIso8601String(), 'processed_rows' => 0]);
 
@@ -51,7 +52,7 @@ class ImportDatasetJob implements ShouldQueue
             'status' => $result['valid_rows'] > 0 ? 'ready' : 'failed',
             'finished_at' => now()->toIso8601String(),
             ...$result,
-            'auto_network_id' => $network?->id,
+            'auto_network_id' => $network?->id ?? $previousAutoNetwork, // BUG-R2-17: job giao lại không xóa mạng lưới đã tự dựng
             'message' => $result['valid_rows'] > 0 ? null : 'Không có dòng hợp lệ nào.',
         ]);
         AuditLogger::log($this->userId, 'dataset.import', 'dataset_version', $version->id);

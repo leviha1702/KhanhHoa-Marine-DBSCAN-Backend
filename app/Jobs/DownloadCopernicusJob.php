@@ -22,7 +22,8 @@ class DownloadCopernicusJob implements ShouldQueue
 
     public int $tries = 1;
 
-    public int $timeout = 1200;
+    /** BUG-R1-18: không vượt --timeout=900 của worker và retry_after=960 của hàng Redis; tiến trình tải có timeout riêng nhỏ hơn. */
+    public int $timeout = 900;
 
     public function __construct(public string $downloadId, public int $regionId, public string $from, public string $to, public int $userId)
     {

@@ -125,6 +125,7 @@ class UserController extends Controller
         $user->save();
         if ($deactivate) {
             $user->tokens()->delete();
+            $user->revokeSessions();
         }
         foreach ($actions ?: ['user.update'] as $a) {
             AuditLogger::log($me->id, $a, 'user', $user->id);
@@ -164,6 +165,7 @@ class UserController extends Controller
             return $this->reject('Hệ thống phải còn ít nhất một quản trị viên đang hoạt động.');
         }
         $user->tokens()->delete();
+        $user->revokeSessions();
         $user->delete();
         AuditLogger::log($request->user()->id, 'user.delete', 'user', $user->id);
 

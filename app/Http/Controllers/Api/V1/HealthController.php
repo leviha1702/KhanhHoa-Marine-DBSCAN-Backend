@@ -20,11 +20,8 @@ class HealthController extends Controller
         $checks = [
             'mysql' => fn () => DB::select('select 1'),
             'redis' => fn () => Redis::connection()->ping(),
-            'minio' => function () {
-                $disk = Storage::disk('s3');
-                $disk->put('health/ping.txt', now()->toIso8601String());
-                $disk->delete('health/ping.txt');
-            },
+            // BUG-R2-11: chỉ đọc (HEAD object), không ghi/xóa MinIO mỗi lần gọi; mất kết nối hoặc sai quyền thì ném lỗi
+            'minio' => fn () => Storage::disk('s3')->exists('health/ping.txt'),
         ];
         $out = [];
         foreach ($checks as $name => $check) {

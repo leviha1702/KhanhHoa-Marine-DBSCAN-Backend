@@ -2,7 +2,8 @@
 
 return [
     'default' => 'default',
-    'documentations' => [
+    // BUG-R3-18: Prod không đăng ký route tài liệu API (api/documentation, docs); Dev, test giữ Swagger
+    'documentations' => env('APP_ENV') === 'production' ? [] : [
         'default' => [
             'api' => [
                 'title' => 'L5 Swagger UI',

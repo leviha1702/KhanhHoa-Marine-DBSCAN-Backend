@@ -28,3 +28,7 @@ Thumbs.db
 
 # Tài liệu OpenAPI do l5-swagger sinh
 /storage/api-docs
+
+# Python bytecode (python/, tests/a1/python)
+__pycache__/
+*.pyc

@@ -31,6 +31,9 @@ class KDistanceController extends Controller
         responses: [new OA\Response(response: 200, description: '{distances (mỗi 4 điểm), suggested_eps, suggested_min_pts, points}'), new OA\Response(response: 422, description: 'Tham số sai')])]
     public function __invoke(Request $request, DatasetVersion $datasetVersion, KDistance $kd): JsonResponse
     {
+        if (! $datasetVersion->region) {
+            return response()->json(['message' => 'Vùng của phiên bản dữ liệu đã bị xóa.'], 404); // BUG-R3-A2-3: N11 vùng xóa mềm
+        }
         $q = $request->validate([
             'month' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'], 'k' => ['nullable', 'integer', 'between:2,50'],
             'method' => ['nullable', Rule::in(ClusteringRun::METHODS)],

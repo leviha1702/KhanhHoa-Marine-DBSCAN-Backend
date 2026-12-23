@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Laravel\Sanctum\HasApiTokens;
 
@@ -16,8 +17,8 @@ use Laravel\Sanctum\HasApiTokens;
  * @property string $email
  * @property string $role
  * @property bool $is_active
- * @property \Illuminate\Support\Carbon|null $locked_until
- * @property \Illuminate\Support\Carbon|null $deleted_at Xóa mềm (F1.4): ẩn khỏi danh sách, không đăng nhập được, khôi phục được.
+ * @property Carbon|null $locked_until
+ * @property Carbon|null $deleted_at Xóa mềm (F1.4): ẩn khỏi danh sách, không đăng nhập được, khôi phục được.
  */
 class User extends Authenticatable
 {
@@ -62,6 +63,24 @@ class User extends Authenticatable
     public function mustChangePassword(): bool
     {
         return (bool) Cache::get(self::mustChangeKey($this->id), false);
+    }
+
+    /** BUG-R2-03, R2-12: mốc (ms) hủy mọi phiên cookie của tài khoản (xóa, khóa); phiên đăng nhập trước mốc bị đăng xuất. Redis, không hết hạn. */
+    public static function sessionsRevokedKey(int $id): string
+    {
+        return "user:{$id}:sessions_revoked_at";
+    }
+
+    public function revokeSessions(): void
+    {
+        Cache::forever(self::sessionsRevokedKey($this->id), now()->getTimestampMs());
+    }
+
+    public function sessionsRevokedAt(): ?int
+    {
+        $at = Cache::get(self::sessionsRevokedKey($this->id));
+
+        return $at === null ? null : (int) $at;
     }
 
     public function setMustChangePassword(bool $value): void

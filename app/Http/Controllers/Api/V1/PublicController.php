@@ -4,15 +4,17 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\RegionResource;
-use App\Models\Region;
 use App\Models\ClusteringRun;
+use App\Models\Region;
 use App\Services\Evaluation\ClusterSummary;
 use App\Services\Grid\GridService;
 use App\Services\Publication\PublishService;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Validation\Rule;
+use App\Support\SafeCache;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use OpenApi\Attributes as OA;
 
 /**
@@ -41,6 +43,9 @@ class PublicController extends Controller
         responses: [new OA\Response(response: 200, description: 'OK'), new OA\Response(response: 404, description: 'Vùng chưa có dữ liệu')])]
     public function grid(Request $request, Region $region): JsonResponse
     {
+        if ($hidden = $this->hiddenFromPublic($request, $region)) {
+            return $hidden;
+        }
         $grid = $this->grids->grid($region);
         if (! $grid) {
             return response()->json(['message' => 'Vùng chưa có dữ liệu ô lưới.'], 404);
@@ -50,14 +55,17 @@ class PublicController extends Controller
             return response()->json(null, 304)->header('ETag', $etag);
         }
 
-        return response()->json($grid)->header('ETag', $etag)->header('Cache-Control', 'public, max-age=300');
+        return response()->json($grid)->header('ETag', $etag)->header('Cache-Control', $this->cacheControl($request, 300));
     }
 
     #[OA\Get(path: '/api/v1/public/regions/{id}/months', summary: 'Tháng có dữ liệu; tháng có bản công bố theo thuật toán', tags: ['Công khai'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
         responses: [new OA\Response(response: 200, description: '{months, published}')])]
-    public function months(Region $region): JsonResponse
+    public function months(Request $request, Region $region): JsonResponse
     {
+        if ($hidden = $this->hiddenFromPublic($request, $region)) {
+            return $hidden;
+        }
         $grid = $this->grids->grid($region);
 
         return response()->json(['months' => $grid['months'] ?? [], 'published' => (object) PublishService::publishedMonths($region->id)]);
@@ -75,12 +83,15 @@ class PublicController extends Controller
         if (! preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month)) {
             return response()->json(['message' => 'Tháng phải có dạng YYYY-MM.', 'errors' => ['month' => ['Định dạng YYYY-MM.']]], 422);
         }
+        if ($hidden = $this->hiddenFromPublic($request, $region)) {
+            return $hidden;
+        }
         $values = $this->grids->values($region, $month);
         if (! $values) {
             return response()->json(['message' => 'Chưa có dữ liệu cho tháng này.'], 404);
         }
 
-        return response()->json($values)->header('Cache-Control', 'public, max-age=300');
+        return response()->json($values)->header('Cache-Control', $this->cacheControl($request, 300));
     }
 
     #[OA\Get(path: '/api/v1/public/regions/{id}/clusters', summary: 'F6.3, F6.5: bản đồ cụm của bản công bố (nhãn theo thứ tự ô /grid, -1 = nhiễu) + thông tin cụm', tags: ['Công khai'],
@@ -94,7 +105,7 @@ class PublicController extends Controller
     {
         $q = $request->validate(['month' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'], 'method' => ['required', Rule::in(ClusteringRun::METHODS)]]);
         $key = 'public:map:region:'.$region->id.':v'.PublishService::cacheVersion($region->id).":method:{$q['method']}:month:{$q['month']}";
-        $data = Cache::remember($key, self::MAP_CACHE_TTL, function () use ($region, $q) {
+        $data = SafeCache::remember($key, self::MAP_CACHE_TTL, function () use ($region, $q) {
             $run = PublishService::published($region->id, $q['method'], $q['month']);
             if (! $run) {
                 return null;
@@ -104,7 +115,7 @@ class PublicController extends Controller
             return ['run' => self::publicRun($run), 'labels' => ClusterSummary::labelsOnGrid($run, $grid['cells'] ?? []), 'clusters' => ClusterSummary::forRun($run)];
         });
         if (! $data) {
-            Cache::forget($key);
+            rescue(fn () => Cache::forget($key), report: false);
 
             return response()->json(['message' => 'Chưa có kết quả được công bố cho tháng và phương pháp này.'], 404);
         }
@@ -122,6 +133,9 @@ class PublicController extends Controller
     public function cell(Request $request, Region $region, int $cellId): JsonResponse
     {
         $q = $request->validate(['month' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/']]);
+        if ($hidden = $this->hiddenFromPublic($request, $region)) {
+            return $hidden;
+        }
         $grid = $this->grids->grid($region);
         $values = $this->grids->values($region, $q['month']);
         $i = $grid ? array_search($cellId, array_column($grid['cells'], 0), true) : false;
@@ -132,7 +146,7 @@ class PublicController extends Controller
         $labels = [];
         foreach (ClusteringRun::METHODS as $m) {
             $run = PublishService::published($region->id, $m, $q['month']);
-            $labels[$m] = $run ? (int) (\Illuminate\Support\Facades\DB::table('cluster_labels')->where(['run_id' => $run->id, 'cell_id' => $id])->value('label') ?? -1) : null;
+            $labels[$m] = $run ? (int) (DB::table('cluster_labels')->where(['run_id' => $run->id, 'cell_id' => $id])->value('label') ?? -1) : null;
         }
         $u = $values['u'][$i];
         $v = $values['v'][$i];
@@ -156,5 +170,28 @@ class PublicController extends Controller
             'ari_prev_month' => $r->ari_prev_month, 'runtime_ms' => $r->runtime_ms,
             'is_published' => true, 'created_at' => $r->created_at?->toIso8601String(),
         ];
+    }
+
+    /**
+     * BUG-R2-26 (N-05, chốt 2026-12-21): dữ liệu nhiệt độ, độ mặn gốc chỉ công khai khi vùng đã có bản công bố.
+     * Route khu làm việc (tên workspace.*, cần datasets.read) đọc được mọi vùng.
+     */
+    private function hiddenFromPublic(Request $request, Region $region): ?JsonResponse
+    {
+        if (self::isWorkspace($request) || $region->publishedRuns()->exists()) {
+            return null;
+        }
+
+        return response()->json(['message' => 'Vùng chưa công bố kết quả.'], 404);
+    }
+
+    private function cacheControl(Request $request, int $seconds): string
+    {
+        return self::isWorkspace($request) ? 'private, max-age=60' : "public, max-age={$seconds}";
+    }
+
+    private static function isWorkspace(Request $request): bool
+    {
+        return str_starts_with((string) $request->route()?->getName(), 'workspace.');
     }
 }

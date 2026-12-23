@@ -6,6 +6,7 @@ use App\Models\ClusteringRun;
 use App\Models\DatasetVersion;
 use App\Models\Region;
 use App\Services\Audit\AuditLogger;
+use App\Support\SafeCache;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -76,7 +77,7 @@ class PublishService
 
     public static function cacheVersion(int $regionId): int
     {
-        return (int) Cache::get("public:region:{$regionId}:ver", 1);
+        return (int) SafeCache::get("public:region:{$regionId}:ver", 1);
     }
 
     public static function bumpCache(int $regionId): void

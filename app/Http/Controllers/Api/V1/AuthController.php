@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\EnsureUserIsActive;
 use App\Http\Resources\UserResource;
 use App\Services\Audit\AuditLogger;
 use App\Services\Auth\LoginService;
@@ -39,6 +40,7 @@ class AuthController extends Controller
         $user = $this->login->attempt($data['email'], $data['password']);
         Auth::guard('web')->login($user);
         $request->session()->regenerate();
+        $request->session()->put('auth_at', now()->getTimestampMs()); // so với mốc hủy phiên (EnsureUserIsActive)
         AuditLogger::log($user->id, 'auth.login', 'user', $user->id);
 
         return response()->json(new UserResource($user));
@@ -92,7 +94,8 @@ class AuthController extends Controller
     public function session(Request $request): JsonResponse
     {
         $user = Auth::guard('sanctum')->user();
-        $active = $user && $user->is_active;
+        // BUG-R3-A2-5: phiên đã bị thu hồi (khóa, xóa, đổi mật khẩu) thì báo chưa đăng nhập, như các API cần đăng nhập
+        $active = $user && $user->is_active && ! EnsureUserIsActive::sessionRevoked($request, $user);
 
         return response()->json(['authenticated' => (bool) $active, 'user' => $active ? new UserResource($user) : null]);
     }

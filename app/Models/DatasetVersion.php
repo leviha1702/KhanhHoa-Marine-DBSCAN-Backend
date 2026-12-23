@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\SafeCache;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -64,7 +65,7 @@ class DatasetVersion extends Model
     /** @return list<string> Các tháng có số đo, tăng dần. */
     public function months(): array
     {
-        return Cache::remember("dataset:version:{$this->id}:months", 86400, fn () => Observation::query()
+        return SafeCache::remember("dataset:version:{$this->id}:months", 86400, fn () => Observation::query()
             ->where('dataset_version_id', $this->id)->distinct()->orderBy('time')->pluck('time')->all());
     }
 

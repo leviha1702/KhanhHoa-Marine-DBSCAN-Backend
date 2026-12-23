@@ -133,6 +133,9 @@ class DatasetVersionController extends Controller
         responses: [new OA\Response(response: 200, description: 'OK'), new OA\Response(response: 409, description: 'Phiên bản chưa nhập xong')])]
     public function update(Request $request, DatasetVersion $datasetVersion): JsonResponse
     {
+        if (! $datasetVersion->region) {
+            return response()->json(['message' => 'Vùng của phiên bản dữ liệu đã bị xóa.'], 404); // BUG-R3-A2-3: N11 vùng xóa mềm
+        }
         $data = $request->validate(['is_active' => ['sometimes', 'accepted'], 'code' => ['sometimes', 'string', 'max:20']]);
         if (! empty($data['is_active'])) {
             if ($datasetVersion->status() !== 'ready') {

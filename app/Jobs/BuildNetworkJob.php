@@ -27,7 +27,16 @@ class BuildNetworkJob implements ShouldQueue
 
     public function handle(NetworkBuilder $builder): void
     {
-        $network = GridNetwork::with('region.activeVersion')->findOrFail($this->networkId);
+        $network = GridNetwork::with('region.activeVersion')->find($this->networkId);
+        if (! $network) {
+            return; // mạng lưới đã bị xóa trước khi job chạy
+        }
+        if (! $network->region) {
+            // BUG-R3-A5-8: vùng bị xóa mềm (N11) sau khi xếp hàng → báo lỗi dễ hiểu, không để lộ lỗi PHP
+            Cache::forever(GridNetwork::statusKey($network->id), ['status' => 'failed', 'message' => 'Vùng của mạng lưới đã bị xóa trước khi dựng xong.']);
+
+            return;
+        }
         $started = microtime(true);
         $stats = $builder->build($network);
         Cache::forever(GridNetwork::statusKey($network->id), [

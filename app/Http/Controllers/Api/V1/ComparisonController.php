@@ -9,6 +9,7 @@ use App\Models\Region;
 use App\Models\RunBatch;
 use App\Services\Evaluation\ComparisonService;
 use App\Services\Publication\PublishService;
+use App\Support\SafeCache;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -79,9 +80,13 @@ class ComparisonController extends Controller
     public function publicComparison(Request $request, Region $region): JsonResponse
     {
         $q = $request->validate(['from' => ['nullable', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'], 'to' => ['nullable', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/']]);
+        if (! $region->publishedRuns()->exists()) {
+            // A4-R3-05: vùng chưa công bố trả 404 như id không tồn tại (không dò được id vùng chưa công bố, cùng luật BUG-R2-26)
+            return response()->json(['message' => 'Vùng chưa công bố kết quả.'], 404);
+        }
         $from = $q['from'] ?? '0000-01';
         $to = $q['to'] ?? '9999-12';
-        $data = Cache::remember(self::publicCacheKey($region->id, $from, $to), self::PUBLIC_CACHE_TTL, function () use ($region, $from, $to) {
+        $data = SafeCache::remember(self::publicCacheKey($region->id, $from, $to), self::PUBLIC_CACHE_TTL, function () use ($region, $from, $to) {
             $ids = ClusteringRun::where('is_published', true)->whereIn('dataset_version_id', DatasetVersion::where('region_id', $region->id)->select('id'))->pluck('id')->all();
 
             return $this->service->compare($ids, $from, $to);

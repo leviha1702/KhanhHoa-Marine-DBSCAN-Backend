@@ -10,6 +10,7 @@ use App\Models\Region;
 use App\Services\Audit\AuditLogger;
 use App\Services\Grid\GridService;
 use App\Services\Grid\NetworkBuilder;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -41,11 +42,42 @@ class NetworkController extends Controller
         if (! $region->activeVersion()->exists()) {
             return response()->json(['message' => 'Vùng chưa có dữ liệu. Nhập dữ liệu (F2.3) và kích hoạt một phiên bản trước khi dựng mạng lưới.'], 422);
         }
-        $network = GridNetwork::create(['region_id' => $region->id, 'h' => $data['h'], 'connectivity' => $data['connectivity']]);
+        // BUG-R3-A2-2: request dựng cùng tham số xếp hàng qua một khóa; trạng thái "building" ghi trước khi nhả khóa
+        try {
+            return Cache::lock("network:create:{$region->id}:{$data['connectivity']}:{$data['h']}", 15)
+                ->block(5, fn () => $this->createOrReuse($region, $data, $request->user()->id));
+        } catch (LockTimeoutException) {
+            return response()->json(['message' => 'Đang dựng mạng lưới cùng tham số. Thử lại sau ít giây.'], 409);
+        }
+    }
+
+    /** BUG-R1-16, BUG-R2-15: trả mạng lưới cùng tham số đang dựng, hoặc tạo mới và đẩy job; gọi trong khóa. */
+    private function createOrReuse(Region $region, array $data, int $userId): JsonResponse
+    {
+        $same = ['region_id' => $region->id, 'h' => $data['h'], 'connectivity' => $data['connectivity']];
+        $building = GridNetwork::where($same)->orderBy('id')->get()->first(fn (GridNetwork $n) => self::isBuilding($n));
+        if ($building) {
+            return response()->json($this->present($building));
+        }
+        $network = GridNetwork::create($same);
+        // Bản tạo trước không qua khóa (vừa INSERT, chưa ghi "building") → bỏ bản vừa tạo, trả bản kia
+        $earlier = GridNetwork::where($same)->where('id', '<', $network->id)->orderBy('id')->get()->first(fn (GridNetwork $n) => self::isBuilding($n));
+        if ($earlier) {
+            $network->delete();
+
+            return response()->json($this->present($earlier));
+        }
         Cache::forever(GridNetwork::statusKey($network->id), ['status' => 'building', 'queued_at' => now()->toIso8601String()]);
-        BuildNetworkJob::dispatch($network->id, $request->user()->id);
+        BuildNetworkJob::dispatch($network->id, $userId);
 
         return response()->json($this->present($network), 202);
+    }
+
+    /** Đang dựng, hoặc vừa tạo (dưới 1 phút) mà chưa có báo cáo dựng và chưa có nút: request khác đang ở giữa INSERT và ghi "building". */
+    private static function isBuilding(GridNetwork $n): bool
+    {
+        return $n->status() === 'building'
+            || ($n->buildReport() === [] && ! $n->node_count && $n->created_at?->gt(now()->subMinute()));
     }
 
     #[OA\Get(path: '/api/v1/networks/{id}', summary: 'Mạng lưới kèm thống kê (số nút, cạnh, bậc TB, nút cô lập)', tags: ['Mạng lưới'], security: [['bearerAuth' => []]],
@@ -122,7 +154,11 @@ class NetworkController extends Controller
         if ($runs = ClusteringRun::where('network_id', $network->id)->count()) {
             return response()->json(['message' => "Mạng lưới đang được {$runs} lần chạy dùng (để tái lập kết quả). Xóa các lần chạy, lô đó trước."], 409);
         }
-        $network->delete(); // grid_edges xóa theo (CASCADE)
+        // BUG-R3-A5-5: xóa có điều kiện trong một câu; lần chạy vừa chèn giữa bước đếm và lúc xóa thì không xóa (grid_edges xóa theo, CASCADE)
+        $deleted = DB::delete('delete from grid_networks where id = ? and not exists (select 1 from clustering_runs where network_id = ?)', [$network->id, $network->id]);
+        if (! $deleted) {
+            return response()->json(['message' => 'Mạng lưới vừa được một lần chạy mới dùng (để tái lập kết quả). Xóa lần chạy đó trước.'], 409);
+        }
         Cache::forget(GridNetwork::statusKey($network->id));
         AuditLogger::log($request->user()->id, 'network.delete', 'grid_network', $network->id);
 
