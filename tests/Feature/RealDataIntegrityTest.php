@@ -52,7 +52,8 @@ class RealDataIntegrityTest extends TestCase
         $this->assertGreaterThan(1900, $net->edge_count);
 
         $t0 = microtime(true);
-        $this->getJson("/api/v1/public/regions/{$r->id}/values?month=2023-07")->assertOk()->assertJsonCount(1076, 't');
+        // BUG-R2-26: vùng chưa công bố, quản trị đọc giá trị qua route khu làm việc
+        $this->getJson("/api/v1/regions/{$r->id}/values?month=2023-07")->assertOk()->assertJsonCount(1076, 't');
         $this->assertLessThan(1.0, microtime(true) - $t0, 'giá trị một tháng ≤ 1 giây');
     }
 }

@@ -147,6 +147,6 @@ class PublicationTest extends TestCase
         Sanctum::actingAs($this->admin);
         $this->deleteJson("/api/v1/runs/{$id}/publish")->assertOk();
         $this->asGuest();
-        $this->getJson($url)->assertJsonPath('rows', []);
+        $this->getJson($url)->assertNotFound(); // A4-R3-05: không còn bản công bố → 404 như vùng chưa công bố
     }
 }

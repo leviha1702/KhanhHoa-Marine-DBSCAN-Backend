@@ -2,8 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Models\Cell;
+use App\Models\DatasetVersion;
 use App\Models\GridEdge;
 use App\Models\GridNetwork;
+use App\Models\Observation;
 use App\Models\Region;
 use App\Services\Grid\GridService;
 use App\Services\Grid\NetworkBuilder;
@@ -12,12 +15,13 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Tests\Concerns\PublishesRegion;
 use Tests\TestCase;
 
 /** F3.1-F3.4 mạng lưới; F6.1, F6.2 API công khai. */
 class NetworkAndPublicTest extends TestCase
 {
-    use RefreshDatabase;
+    use PublishesRegion, RefreshDatabase;
 
     private int $regionId;
 
@@ -64,10 +68,10 @@ class NetworkAndPublicTest extends TestCase
     {
         // Vùng chỉ có 2 ô biển chéo nhau (0,0) và (1,1); (1,0), (0,1) là đất liền → không nối vắt qua mũi đất.
         $r = $this->khanhHoa();
-        $v = \App\Models\DatasetVersion::create(['region_id' => $r->id, 'code' => 'D', 'period_from' => '2023-06', 'period_to' => '2023-06', 'file_path' => 'raw/d.csv', 'is_active' => true]);
+        $v = DatasetVersion::create(['region_id' => $r->id, 'code' => 'D', 'period_from' => '2023-06', 'period_to' => '2023-06', 'file_path' => 'raw/d.csv', 'is_active' => true]);
         foreach ([[0, 0], [1, 1]] as [$row, $col]) {
-            $c = \App\Models\Cell::create(['region_id' => $r->id, 'row' => $row, 'col' => $col, 'latitude' => 10.5 + $row / 12, 'longitude' => 108.8333 + $col / 12]);
-            \App\Models\Observation::create(['cell_id' => $c->id, 'dataset_version_id' => $v->id, 'time' => '2023-06', 'thetao' => 28, 'so' => 33]);
+            $c = Cell::create(['region_id' => $r->id, 'row' => $row, 'col' => $col, 'latitude' => 10.5 + $row / 12, 'longitude' => 108.8333 + $col / 12]);
+            Observation::create(['cell_id' => $c->id, 'dataset_version_id' => $v->id, 'time' => '2023-06', 'thetao' => 28, 'so' => 33]);
         }
         $net = GridNetwork::create(['region_id' => $r->id, 'h' => 1, 'connectivity' => 8]);
         $stats = app(NetworkBuilder::class)->build($net->load('region.activeVersion'));
@@ -128,8 +132,10 @@ class NetworkAndPublicTest extends TestCase
     public function test_public_grid_values_months_and_cache(): void
     {
         $this->app['auth']->forgetGuards();
-        // Từ Đ8 (R3): vùng chỉ hiện công khai khi có bản công bố; lưới, giá trị vẫn đọc được theo id vùng.
+        // Từ Đ8 (R3): vùng chỉ hiện công khai khi có bản công bố. BUG-R2-26 (N-05, chốt 2026-12-21): lưới, giá trị gốc cũng chỉ công khai từ lúc đó.
         $this->getJson('/api/v1/public/regions')->assertOk()->assertJsonCount(0);
+        $this->getJson("/api/v1/public/regions/{$this->regionId}/grid")->assertNotFound();
+        $this->publishRegion($this->regionId);
         $g = $this->getJson("/api/v1/public/regions/{$this->regionId}/grid")->assertOk();
         $g->assertJsonPath('grid.rows', 3)->assertJsonPath('grid.cols', 3)->assertJsonCount(8, 'cells')
             ->assertJsonPath('months', ['2023-06', '2023-07'])->assertJsonPath('domain.t', [28, 31]);

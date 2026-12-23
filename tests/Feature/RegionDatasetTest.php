@@ -10,12 +10,13 @@ use App\Models\Observation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Tests\Concerns\PublishesRegion;
 use Tests\TestCase;
 
 /** F2.1 vùng, F2.3 nhập CSV, F2.4 tiền xử lý, F2.5 thống kê, F2.6 phiên bản dữ liệu. */
 class RegionDatasetTest extends TestCase
 {
-    use RefreshDatabase;
+    use PublishesRegion, RefreshDatabase;
 
     protected function setUp(): void
     {
@@ -131,6 +132,7 @@ class RegionDatasetTest extends TestCase
         $admin = $this->actingAsRole('admin');
         $r = $this->khanhHoa();
         $this->import($r->id, $this->smallCsv());
+        $this->publishRegion($r->id); // BUG-R2-26: API công khai chỉ mở vùng đã công bố
         $this->getJson("/api/v1/public/regions/{$r->id}/grid")->assertOk();
 
         $this->deleteJson("/api/v1/regions/{$r->id}", ['name' => 'Khánh'])->assertStatus(422)->assertJsonValidationErrors('name');

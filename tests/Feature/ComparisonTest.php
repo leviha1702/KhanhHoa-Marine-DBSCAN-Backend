@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\Api\V1\ComparisonController;
 use App\Models\ClusteringRun;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -99,12 +100,14 @@ class ComparisonTest extends TestCase
         $this->app['auth']->forgetGuards();
         $url = "/api/v1/public/regions/{$this->regionId}/comparison?from=2023-06&to=2023-07";
 
-        $this->getJson($url)->assertOk()->assertJsonPath('rows', []);
+        $this->getJson($url)->assertNotFound(); // A4-R3-05: vùng chưa công bố → 404 như id không tồn tại
 
         ClusteringRun::where('method', 'network')->update(['is_published' => true]);
-        $this->getJson($url)->assertJsonPath('rows', []);
-        cache()->forget(\App\Http\Controllers\Api\V1\ComparisonController::publicCacheKey($this->regionId, '2023-06', '2023-07'));
         $this->getJson($url)->assertJsonPath('rows.0.method', 'network')->assertJsonCount(1, 'rows');
+        ClusteringRun::where('method', 'baseline')->update(['is_published' => true]);
+        $this->getJson($url)->assertJsonCount(1, 'rows'); // còn trong cache
+        cache()->forget(ComparisonController::publicCacheKey($this->regionId, '2023-06', '2023-07'));
+        $this->getJson($url)->assertJsonCount(2, 'rows');
     }
 
     public function test_roles(): void
